@@ -3,6 +3,8 @@ import type { TraderTrade } from "./types.ts";
 export const PUMP_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"; // bonding curve
 export const PUMPSWAP_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"; // graduated tokens AMM
 export const WSOL = "So11111111111111111111111111111111111111112";
+/** Highest Solana transaction version we read (v0 and the newer v1 format). */
+export const MAX_TX_VERSION = 1;
 
 /** Minimal shape of a jsonParsed transaction we rely on. */
 export interface ParsedTxLike {

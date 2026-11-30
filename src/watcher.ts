@@ -1,5 +1,5 @@
 import { Connection, PublicKey } from "@solana/web3.js";
-import { parsePumpTrade, PUMP_PROGRAM, PUMPSWAP_PROGRAM, type ParsedTxLike } from "./parse.ts";
+import { parsePumpTrade, PUMP_PROGRAM, PUMPSWAP_PROGRAM, MAX_TX_VERSION, type ParsedTxLike } from "./parse.ts";
 import type { TraderTrade } from "./types.ts";
 
 /** Streams pump.fun buys/sells of a set of wallets in real time (one logsSubscribe per wallet). */
@@ -28,7 +28,7 @@ export class WalletWatcher {
     if (this.seen.has(sig + wallet)) return;
     this.seen.add(sig + wallet);
     if (this.seen.size > 50_000) this.seen.clear();
-    const tx = await this.conn.getParsedTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+    const tx = await this.conn.getParsedTransaction(sig, { maxSupportedTransactionVersion: MAX_TX_VERSION, commitment: "confirmed" });
     const t = tx && parsePumpTrade(tx as unknown as ParsedTxLike, wallet);
     if (t) this.onTrade(t, sig);
   }
@@ -39,7 +39,7 @@ export class WalletWatcher {
     const out: { t: TraderTrade; sig: string }[] = [];
     for (const s of sigs.reverse()) {
       if (s.err) continue;
-      const tx = await this.conn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0 });
+      const tx = await this.conn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: MAX_TX_VERSION });
       const t = tx && parsePumpTrade(tx as unknown as ParsedTxLike, wallet);
       if (t) out.push({ t, sig: s.signature });
     }

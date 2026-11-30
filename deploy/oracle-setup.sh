@@ -56,8 +56,8 @@ echo "$HOST {
   reverse_proxy localhost:8787
 }" | sudo tee /etc/caddy/Caddyfile >/dev/null
 # Oracle Ubuntu images block 80/443 in iptables by default
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT || true
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT || true
+sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 80 -j ACCEPT || true
+sudo iptables -I INPUT 1 -m state --state NEW -p tcp --dport 443 -j ACCEPT || true
 sudo sh -c 'command -v netfilter-persistent >/dev/null && netfilter-persistent save' || true
 sudo systemctl restart caddy
 

@@ -1,12 +1,12 @@
 import { Connection, PublicKey } from "@solana/web3.js";
-import { parsePumpTrade, PUMP_PROGRAM } from "../src/parse.ts";
+import { parsePumpTrade, PUMP_PROGRAM, MAX_TX_VERSION } from "../src/parse.ts";
 const c = new Connection("https://api.mainnet-beta.solana.com");
 const sigs = await c.getSignaturesForAddress(new PublicKey(PUMP_PROGRAM), { limit: 15 });
 let n = 0;
 for (const s of sigs) {
   if (s.err) continue;
   try {
-    const tx: any = await c.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0 });
+    const tx: any = await c.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: MAX_TX_VERSION });
     if (!tx) continue;
     const signer = tx.transaction.message.accountKeys.find((k: any) => k.signer).pubkey.toBase58();
     const t = parsePumpTrade(tx, signer);

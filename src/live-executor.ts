@@ -1,5 +1,6 @@
 import { Connection, Keypair, VersionedTransaction, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import type { Executor } from "./types.ts";
+import { MAX_TX_VERSION } from "./parse.ts";
 
 /**
  * Real execution through PumpPortal's "local transaction" API: PumpPortal builds the
@@ -29,7 +30,7 @@ export class PumpPortalExecutor implements Executor {
   private async deltas(sig: string, mint: string) {
     const me = this.kp.publicKey.toBase58();
     for (let i = 0; i < 10; i++) {
-      const tx = await this.conn.getParsedTransaction(sig, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+      const tx = await this.conn.getParsedTransaction(sig, { maxSupportedTransactionVersion: MAX_TX_VERSION, commitment: "confirmed" });
       if (tx?.meta) {
         const idx = tx.transaction.message.accountKeys.findIndex((k) => k.pubkey.toBase58() === me);
         const sol = (tx.meta.postBalances[idx] - tx.meta.preBalances[idx]) / LAMPORTS_PER_SOL;
