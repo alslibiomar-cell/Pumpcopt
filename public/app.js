@@ -121,7 +121,7 @@ function renderRules() {
 async function renderBackup() {
   const b = await api("GET", "/api/wallet-backup");
   S.backup = b.BOT_WALLET_ENCRYPTED;
-  $("backupState").textContent = b.saved ? "✓ النسخة الاحتياطية محفوظة في الخادم." : "⚠️ لم تُحفظ بعد. إذا أعيد تثبيت الخادم بدونها قد تضيع الأموال في محفظة البوت.";
+  $("backupState").textContent = b.saved ? "✓ النسخة الاحتياطية مضافة إلى إعدادات الخادم." : "⚠️ انسخها واحفظها في الملاحظات. إذا ضاع الخادم بدونها قد تضيع الأموال في محفظة البوت.";
   $("backupState").className = b.saved ? "pos" : "warn";
   $("backup").classList.remove("hidden");
 }
@@ -150,7 +150,7 @@ $("saveRules").onclick = () => {
   act(() => api("POST", "/api/config", p), "تم حفظ القواعد ✓");
 };
 $("copyAddr").onclick = async () => { await navigator.clipboard.writeText(S.wallet.address); toast("تم نسخ عنوان البوت"); };
-$("copyBackup").onclick = async () => { await navigator.clipboard.writeText(S.backup); toast("تم النسخ. الصقه في Railway كمتغير BOT_WALLET_ENCRYPTED"); };
+$("copyBackup").onclick = async () => { await navigator.clipboard.writeText(S.backup); toast("تم النسخ. احفظها في تطبيق الملاحظات"); };
 for (const b of document.querySelectorAll("[data-f]")) b.onclick = () => { S.fundEur = Math.min(2000, Math.max(50, S.fundEur + Number(b.dataset.f))); updateFund(); };
 $("fund").onclick = async () => {
   const sol = (S.fundEur / S.wallet.solEur).toFixed(4);
