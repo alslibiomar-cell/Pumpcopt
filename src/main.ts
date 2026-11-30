@@ -70,6 +70,7 @@ async function main() {
   rerank();
   await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
   setInterval(rerank, 60 * 60 * 1000);
+  setInterval(() => engine.checkIdle(Date.now()), 60 * 1000);
 
   // stop-loss / take-profit loop
   setInterval(async () => {
@@ -96,7 +97,7 @@ async function main() {
     "POST /api/start": () => { engine.enabled = true; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
     "POST /api/config": (b) => {
-      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses"] as const;
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchMinutes"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
       engine.updateConfig(patch); save(); return engine.state;

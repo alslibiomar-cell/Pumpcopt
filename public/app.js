@@ -15,6 +15,11 @@ const b58dec = (s) => {
   for (const ch of s) { if (ch !== "1") break; b.push(0); } return new Uint8Array(b.reverse());
 };
 
+const ago = (ms) => {
+  if (!ms) return "لم يتداول منذ بدء المراقبة";
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? "تداول الآن" : m < 60 ? `آخر صفقة قبل ${m} دقيقة` : `آخر صفقة قبل ${Math.round(m / 60)} ساعة`;
+};
 const short = (w) => (w && w.length > 10 ? `${w.slice(0, 4)}…${w.slice(-4)}` : w || "—");
 const label = (w) => S.names[w] || short(w);
 const eur = (v) => `\u2066${v >= 0 ? "+" : ""}${v.toFixed(2)} €\u2069`;
@@ -65,7 +70,7 @@ async function renderTraders() {
   $("ranking").innerHTML = st.ranking.map((w, i) => {
     const x = stats.find((t) => t.wallet === w);
     return `<div class="row"><div><b>${i + 1}. ${esc(label(w))}</b> ${w === st.activeTrader ? '<span class="star">★ الحالي</span>' : ""}
-      <div class="muted mono">${esc(short(w))}</div></div>
+      <div class="muted">${ago(st.lastSeen?.[w])}</div></div>
       <div class="muted" style="text-align:left">${x ? `فوز ${Math.round(x.winRate7d * 100)}% · ${x.trades7d} صفقة<br>${x.realizedPnlSol7d >= 0 ? "+" : ""}${x.realizedPnlSol7d.toFixed(2)} SOL لكل 1 SOL` : "لا بيانات بعد"}</div></div>`;
   }).join("");
 }
@@ -98,6 +103,7 @@ function updateFund() {
 const RULES = [
   ["entryEur", "مبلغ الدخول (€)", 10, 10, 500, 1],
   ["maxConsecutiveLosses", "تبديل المتداول بعد خسائر متتالية", 1, 1, 10, 1],
+  ["idleSwitchMinutes", "تبديل المتداول غير النشط بعد (دقيقة، 0 = إيقاف)", 5, 0, 240, 1],
   ["stopLossPct", "وقف الخسارة (%)", 5, 5, 90, 100],
   ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
   ["dailyLossLimitEur", "حد الخسارة اليومي (€)", 25, 25, 1000, 1],

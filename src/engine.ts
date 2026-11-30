@@ -3,6 +3,8 @@ import type { ClosedTrade, Config, EngineEvent, Executor, Position, PriceFeed, T
 /**
  * Copies one trader at a time from a ranked list. After `maxConsecutiveLosses`
  * losing copied trades in a row, moves to the next trader (wrapping around).
+ * If the followed trader has not traded for `idleSwitchMinutes`, moves to the
+ * ranked trader who traded most recently (only if one traded within that window).
  */
 export class CopyEngine {
   private ranking: string[] = [];
@@ -14,6 +16,8 @@ export class CopyEngine {
   private opening = new Set<string>();
   private dayKey = "";
   private dayPnlEur = 0;
+  private lastSeen: Record<string, number> = {}; // wallet -> ms of last pump.fun trade
+  private followingSince = 0;
   paused = false;
   /** When false, no new entries are opened; open positions still follow exits. */
   enabled = true;
@@ -33,7 +37,7 @@ export class CopyEngine {
     this.ranking = wallets.slice(0, this.cfg.topN);
     const keep = current ? this.ranking.indexOf(current) : -1;
     this.idx = keep >= 0 ? keep : 0;
-    if (keep < 0) this.consecutiveLosses = 0;
+    if (keep < 0) { this.consecutiveLosses = 0; this.followingSince = 0; }
   }
 
   get activeTrader(): string | undefined {
@@ -49,6 +53,8 @@ export class CopyEngine {
       activeTrader: this.activeTrader,
       ranking: [...this.ranking],
       consecutiveLosses: this.consecutiveLosses,
+      lastSeen: { ...this.lastSeen },
+      followingSince: this.followingSince,
       openPositions: this.openPositions,
       dayPnlEur: this.dayPnlEur,
       paused: this.paused,
@@ -69,6 +75,8 @@ export class CopyEngine {
       ranking: this.ranking, idx: this.idx, consecutiveLosses: this.consecutiveLosses,
       positions: this.openPositions, nextId: this.nextId, dayKey: this.dayKey, dayPnlEur: this.dayPnlEur,
       paused: this.paused, enabled: this.enabled, history: this.history, events: this.events,
+      lastSeen: this.lastSeen, followingSince: this.followingSince,
+      config: { ...this.cfg },
     };
   }
 
@@ -77,6 +85,8 @@ export class CopyEngine {
     this.positions = new Map(j.positions.map((p) => [p.mint, p]));
     this.nextId = j.nextId; this.dayKey = j.dayKey; this.dayPnlEur = j.dayPnlEur;
     this.paused = j.paused; this.enabled = j.enabled;
+    this.lastSeen = j.lastSeen ?? {}; this.followingSince = j.followingSince ?? 0;
+    if (j.config) this.updateConfig(j.config); // keeps rules edited in the app across restarts (never the mode)
     this.history.push(...j.history); this.events.push(...j.events);
   }
 
@@ -96,9 +106,33 @@ export class CopyEngine {
 
   async onTraderTrade(t: TraderTrade): Promise<void> {
     this.rollDay(t.ts);
+    this.lastSeen[t.wallet] = Math.max(this.lastSeen[t.wallet] ?? 0, t.ts);
+    this.checkIdle(t.ts); // an active trader's buy can make them the one we follow, and get copied
     if (t.side === "buy") return this.handleBuy(t);
     return this.handleSell(t);
   }
+
+  /** Switch away from a trader who has gone quiet, to whoever traded most recently. */
+  checkIdle(now: number) {
+    const limit = (this.cfg.idleSwitchMinutes ?? 0) * 60_000;
+    const current = this.activeTrader;
+    if (!limit || !current || this.ranking.length < 2) return;
+    if (!this.followingSince) { this.followingSince = now; return; }
+    const since = Math.max(this.lastSeen[current] ?? 0, this.followingSince);
+    if (now - since < limit) return;
+    let best: string | undefined;
+    for (const w of this.ranking) {
+      if (w === current) continue;
+      const seen = this.lastSeen[w] ?? 0;
+      if (now - seen < limit && (!best || seen > (this.lastSeen[best] ?? 0))) best = w;
+    }
+    if (!best) return; // nobody is active either: stay
+    this.idx = this.ranking.indexOf(best);
+    this.consecutiveLosses = 0;
+    this.followingSince = now;
+    this.emit({ type: "switched_trader", from: current, to: best, reason: `inactive for ${Math.round((now - since) / 60_000)} min` });
+  }
+
 
   private async handleBuy(t: TraderTrade) {
     const skip = (reason: string) => this.emit({ type: "skipped", reason, trade: t });
@@ -169,7 +203,7 @@ export class CopyEngine {
     if (p.trader === this.activeTrader) {
       if (pnlSol < 0) this.consecutiveLosses++;
       else this.consecutiveLosses = 0;
-      if (this.consecutiveLosses >= this.cfg.maxConsecutiveLosses) this.switchTrader(`${this.consecutiveLosses} losses in a row`);
+      if (this.consecutiveLosses >= this.cfg.maxConsecutiveLosses) this.switchTrader(`${this.consecutiveLosses} losses in a row`, ts);
     }
     if (this.dayPnlEur <= -this.cfg.dailyLossLimitEur && !this.paused) {
       this.paused = true;
@@ -177,11 +211,12 @@ export class CopyEngine {
     }
   }
 
-  private switchTrader(reason: string) {
+  private switchTrader(reason: string, ts: number) {
     if (this.ranking.length < 2) return;
     const from = this.activeTrader!;
     this.idx = (this.idx + 1) % this.ranking.length;
     this.consecutiveLosses = 0;
+    this.followingSince = ts;
     this.emit({ type: "switched_trader", from, to: this.activeTrader!, reason });
   }
 }

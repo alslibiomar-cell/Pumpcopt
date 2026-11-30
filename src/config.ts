@@ -4,6 +4,7 @@ export const defaultConfig: Config = {
   mode: "simulation",
   entryEur: 50,
   maxConsecutiveLosses: 2,
+  idleSwitchMinutes: 30,
   stopLossPct: 0.3,
   takeProfitPct: null,
   maxOpenPositions: 3,
