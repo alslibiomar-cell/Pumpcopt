@@ -3,8 +3,8 @@ import type { ClosedTrade, Config, EngineEvent, Executor, Position, PriceFeed, T
 /**
  * Copies one trader at a time from a ranked list. After `maxConsecutiveLosses`
  * losing copied trades in a row, moves to the next trader (wrapping around).
- * If the followed trader has not traded for `idleSwitchMinutes`, moves to the
- * ranked trader who traded most recently (only if one traded within that window).
+ * While the followed trader is quiet, rotates through the list every `idleSwitchSeconds`
+ * and locks onto the first trader who buys.
  */
 export class CopyEngine {
   private ranking: string[] = [];
@@ -107,31 +107,37 @@ export class CopyEngine {
   async onTraderTrade(t: TraderTrade): Promise<void> {
     this.rollDay(t.ts);
     this.lastSeen[t.wallet] = Math.max(this.lastSeen[t.wallet] ?? 0, t.ts);
-    this.checkIdle(t.ts); // an active trader's buy can make them the one we follow, and get copied
+    if (t.side === "buy") this.checkIdle(t.ts, t.wallet); // first buyer while hunting becomes the followed trader
     if (t.side === "buy") return this.handleBuy(t);
     return this.handleSell(t);
   }
 
-  /** Switch away from a trader who has gone quiet, to whoever traded most recently. */
-  checkIdle(now: number) {
-    const limit = (this.cfg.idleSwitchMinutes ?? 0) * 60_000;
+  private silentFor(w: string, now: number) { return now - (this.lastSeen[w] ?? 0); }
+  private holdsPosition(w: string) { return this.openPositions.some((p) => p.trader === w); }
+
+  /**
+   * "Hunting" mode: while the followed trader is quiet (no trade for idleSwitchSeconds) and we
+   * hold none of their positions, rotate to the next trader every idleSwitchSeconds; the first
+   * listed trader who buys becomes the followed trader and that buy is copied.
+   */
+  checkIdle(now: number, buyer?: string) {
+    const limit = (this.cfg.idleSwitchSeconds ?? 0) * 1000;
     const current = this.activeTrader;
     if (!limit || !current || this.ranking.length < 2) return;
-    if (!this.followingSince) { this.followingSince = now; return; }
-    const since = Math.max(this.lastSeen[current] ?? 0, this.followingSince);
-    if (now - since < limit) return;
-    let best: string | undefined;
-    for (const w of this.ranking) {
-      if (w === current) continue;
-      const seen = this.lastSeen[w] ?? 0;
-      if (now - seen < limit && (!best || seen > (this.lastSeen[best] ?? 0))) best = w;
+    if (this.holdsPosition(current) || this.silentFor(current, now) < limit) return; // locked on current
+    if (buyer && buyer !== current && this.ranking.includes(buyer)) {
+      this.idx = this.ranking.indexOf(buyer);
+      this.consecutiveLosses = 0;
+      this.followingSince = now;
+      this.emit({ type: "switched_trader", from: current, to: buyer, reason: "first to trade" });
+      return;
     }
-    if (!best) return; // nobody is active either: stay
-    this.idx = this.ranking.indexOf(best);
-    this.consecutiveLosses = 0;
-    this.followingSince = now;
-    this.emit({ type: "switched_trader", from: current, to: best, reason: `inactive for ${Math.round((now - since) / 60_000)} min` });
+    if (!buyer && now - this.followingSince >= limit) {
+      this.idx = (this.idx + 1) % this.ranking.length; // quiet rotation, not logged
+      this.followingSince = now;
+    }
   }
+
 
 
   private async handleBuy(t: TraderTrade) {

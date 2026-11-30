@@ -53,7 +53,9 @@ function renderHome() {
   $("total").textContent = eur(s.totalPnlEur); $("total").className = `big ${cls(s.totalPnlEur)}`;
   $("day").textContent = eur(s.dayPnlEur); $("day").className = cls(s.dayPnlEur);
   $("status").textContent = s.paused ? "متوقف اليوم (حد الخسارة)" : s.enabled ? "يعمل ✓" : "متوقف";
-  $("active").textContent = label(s.activeTrader);
+  const hunting = s.config.idleSwitchSeconds > 0 && !s.openPositions.length &&
+    Date.now() - (s.lastSeen?.[s.activeTrader] || 0) >= s.config.idleSwitchSeconds * 1000;
+  $("active").textContent = hunting ? `${label(s.activeTrader)} (بحث عن متداول نشط…)` : label(s.activeTrader);
   $("losses").textContent = `${s.consecutiveLosses} من ${s.config.maxConsecutiveLosses}`;
   $("toggle").textContent = s.enabled ? "إيقاف البوت" : "تشغيل البوت";
   $("toggle").className = s.enabled ? "danger" : "primary";
@@ -103,7 +105,7 @@ function updateFund() {
 const RULES = [
   ["entryEur", "مبلغ الدخول (€)", 10, 10, 500, 1],
   ["maxConsecutiveLosses", "تبديل المتداول بعد خسائر متتالية", 1, 1, 10, 1],
-  ["idleSwitchMinutes", "تبديل المتداول غير النشط بعد (دقيقة، 0 = إيقاف)", 5, 0, 240, 1],
+  ["idleSwitchSeconds", "التنقل بين المتداولين كل (ثانية، 0 = إيقاف)", 5, 0, 600, 1],
   ["stopLossPct", "وقف الخسارة (%)", 5, 5, 90, 100],
   ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
   ["dailyLossLimitEur", "حد الخسارة اليومي (€)", 25, 25, 1000, 1],

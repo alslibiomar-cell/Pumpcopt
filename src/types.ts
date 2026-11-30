@@ -5,7 +5,7 @@ export interface Config {
   mode: Mode;
   entryEur: number;            // size of each entry in EUR (paid in SOL)
   maxConsecutiveLosses: number; // switch trader after this many losses in a row
-  idleSwitchMinutes: number;    // switch to the most recently active trader after this much silence (0 = off)
+  idleSwitchSeconds: number;    // rotate while the followed trader is quiet; first buyer wins (0 = off)
   stopLossPct: number;          // e.g. 0.30 = sell if position is down 30%
   takeProfitPct: number | null; // optional, e.g. 1.0 = +100%
   maxOpenPositions: number;

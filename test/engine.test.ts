@@ -5,7 +5,7 @@ import { SimExecutor, FixedPrice } from "../src/sim.ts";
 import { defaultConfig, assertSafeMode } from "../src/config.ts";
 import { rankTraders } from "../src/ranking.ts";
 
-const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0 };
+const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
 const mk = (over = {}) => {
   const c = { ...cfg, ...over };
   const e = new CopyEngine(c, new SimExecutor(cfg), new FixedPrice(125));
@@ -97,44 +97,52 @@ test("ranking filters bots and lucky wallets", () => {
   assert.deepEqual(r, ["good2", "good1"]);
 });
 
-const MIN = 60_000;
+const SEC = 1000;
+const T0 = Date.parse("2026-12-02T10:00:00Z");
+const ev = (wallet: string, mint: string, side: "buy" | "sell", ts: number) => ({ wallet, mint, side, priceSol: 1, ts });
 
-test("switches to the most recently active trader when the current one goes quiet", async () => {
-  const e = mk({ idleSwitchMinutes: 30 });
-  const t0 = Date.parse("2026-12-02T10:00:00Z");
-  e.checkIdle(t0); // start following A
-  await e.onTraderTrade({ wallet: "C", mint: "c1", side: "buy", priceSol: 1, ts: t0 + 10 * MIN });
-  await e.onTraderTrade({ wallet: "D", mint: "d1", side: "buy", priceSol: 1, ts: t0 + 20 * MIN });
-  assert.equal(e.activeTrader, "A"); // only 20 min of silence so far
-  // D buys again after A has been quiet 31 min: switch to D and copy this buy
-  await e.onTraderTrade({ wallet: "D", mint: "d2", side: "buy", priceSol: 1, ts: t0 + 31 * MIN });
+test("while hunting, the first listed trader to buy is followed and copied", async () => {
+  const e = mk({ idleSwitchSeconds: 20 });
+  await e.onTraderTrade(ev("C", "c1", "buy", T0));
+  assert.equal(e.activeTrader, "C");
+  assert.deepEqual(e.openPositions.map((p) => p.mint), ["c1"]);
+});
+
+test("locked on a trader while we hold their position", async () => {
+  const e = mk({ idleSwitchSeconds: 20 });
+  await e.onTraderTrade(ev("C", "c1", "buy", T0));
+  await e.onTraderTrade(ev("D", "d1", "buy", T0 + 60 * SEC)); // C quiet 60s but we hold c1
+  assert.equal(e.activeTrader, "C");
+  e.checkIdle(T0 + 120 * SEC);
+  assert.equal(e.activeTrader, "C");
+  await e.onTraderTrade(ev("C", "c1", "sell", T0 + 130 * SEC)); // C exits, we exit
+  await e.onTraderTrade(ev("D", "d2", "buy", T0 + 135 * SEC)); // C traded 5s ago: still locked
+  assert.equal(e.activeTrader, "C");
+  await e.onTraderTrade(ev("D", "d3", "buy", T0 + 160 * SEC)); // C quiet 30s: D wins
   assert.equal(e.activeTrader, "D");
-  assert.equal(e.openPositions.map((p) => p.mint).join(), "d2");
-  assert.ok(e.events.some((x) => x.type === "switched_trader" && x.reason.startsWith("inactive")));
+  assert.ok(e.openPositions.some((p) => p.mint === "d3"));
 });
 
-test("stays on a quiet trader when nobody else is active", () => {
-  const e = mk({ idleSwitchMinutes: 30 });
-  const t0 = Date.parse("2026-12-02T10:00:00Z");
-  e.checkIdle(t0);
-  e.checkIdle(t0 + 120 * MIN);
-  assert.equal(e.activeTrader, "A");
+test("rotates every 20 seconds while nobody trades", () => {
+  const e = mk({ idleSwitchSeconds: 20 });
+  const seen: string[] = [];
+  for (let i = 0; i <= 5; i++) { e.checkIdle(T0 + i * 20 * SEC); seen.push(e.activeTrader!); }
+  assert.deepEqual(seen, ["B", "C", "D", "E", "A", "B"]);
 });
 
-test("idle switching can be turned off with 0", async () => {
-  const e = mk({ idleSwitchMinutes: 0 });
-  const t0 = Date.parse("2026-12-02T10:00:00Z");
-  e.checkIdle(t0);
-  await e.onTraderTrade({ wallet: "B", mint: "b1", side: "buy", priceSol: 1, ts: t0 + 300 * MIN });
+test("hunting can be turned off with 0", async () => {
+  const e = mk({ idleSwitchSeconds: 0 });
+  await e.onTraderTrade(ev("B", "b1", "buy", T0));
   assert.equal(e.activeTrader, "A");
+  assert.equal(e.openPositions.length, 0);
 });
 
 test("rules edited in the app survive a restart, mode does not change", () => {
-  const e = mk(); e.updateConfig({ stopLossPct: 0.2, idleSwitchMinutes: 15 });
+  const e = mk(); e.updateConfig({ stopLossPct: 0.2, idleSwitchSeconds: 15 });
   const saved = JSON.parse(JSON.stringify(e.toJSON()));
   saved.config.mode = "mainnet";
   const e2 = mk(); e2.restore(saved);
   assert.equal(e2.state.config.stopLossPct, 0.2);
-  assert.equal(e2.state.config.idleSwitchMinutes, 15);
+  assert.equal(e2.state.config.idleSwitchSeconds, 15);
   assert.equal(e2.state.config.mode, "simulation");
 });
