@@ -1,0 +1,120 @@
+// Entry point: node --env-file=.env --experimental-strip-types src/main.ts
+import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { CopyEngine } from "./engine.ts";
+import { defaultConfig, assertSafeMode } from "./config.ts";
+import { SimExecutor, CoinGeckoPrice } from "./sim.ts";
+import { PumpPortalExecutor } from "./live-executor.ts";
+import { WalletWatcher } from "./watcher.ts";
+import { StatsTracker } from "./stats.ts";
+import { rankTraders } from "./ranking.ts";
+import { tokenPricesSol } from "./prices.ts";
+import { loadOrCreateBotWallet, exportBotWallet } from "./wallet.ts";
+import { startApi } from "./server.ts";
+import type { Config } from "./types.ts";
+
+const env = process.env;
+const DATA = env.DATA_DIR ?? "./data";
+mkdirSync(DATA, { recursive: true });
+
+const cfg: Config = { ...defaultConfig, mode: env.MODE === "mainnet" ? "mainnet" : "simulation" };
+assertSafeMode(cfg);
+
+const rpc = env.RPC_URL ?? "https://api.mainnet-beta.solana.com";
+const conn = new Connection(rpc, { commitment: "confirmed", wsEndpoint: env.WS_URL });
+const bot = loadOrCreateBotWallet(`${DATA}/bot-wallet.json`, env.BOT_WALLET_PASSPHRASE, env.BOT_WALLET_ENCRYPTED);
+const owner = env.OWNER_WALLET ? new PublicKey(env.OWNER_WALLET) : null; // Phantom address, withdraw target only
+
+// candidates.json: ["wallet", ...] or [{ "name": "...", "wallet": "..." }, ...]
+const rawCandidates: (string | { name?: string; wallet: string })[] = JSON.parse(readFileSync(env.CANDIDATES_FILE ?? "./candidates.json", "utf8"));
+const names: Record<string, string> = {};
+const candidates: string[] = rawCandidates.map((c) => {
+  const w = typeof c === "string" ? c : c.wallet;
+  new PublicKey(w); // throws on a malformed address
+  if (typeof c !== "string" && c.name) names[w] = c.name;
+  return w;
+});
+const solEur = new CoinGeckoPrice();
+const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
+const engine = new CopyEngine(cfg, exec, solEur);
+const stats = new StatsTracker();
+const watcher = new WalletWatcher(conn);
+
+const STATE = `${DATA}/state-${cfg.mode}.json`;
+if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
+const save = () => writeFileSync(STATE, JSON.stringify(engine.toJSON()));
+engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slice(0, 200)); save(); };
+
+watcher.onTrade = (t, sig) => {
+  stats.record(t, sig);
+  engine.onTraderTrade(t).catch((e) => console.error("[engine]", e));
+};
+
+function rerank() {
+  const top = rankTraders(stats.stats(), cfg.topN);
+  // until we have enough history, fall back to the candidate order
+  const ranking = top.length >= cfg.topN ? top : [...top, ...candidates.filter((c) => !top.includes(c))].slice(0, cfg.topN);
+  engine.setRanking(ranking);
+  console.log("[rank]", ranking.join(", "));
+}
+
+async function main() {
+  console.log(`[boot] mode=${cfg.mode} bot wallet=${bot.publicKey.toBase58()}`);
+  if (!candidates.length) console.warn("[boot] candidates.json is empty: add trader wallets to copy");
+  if (env.SKIP_BACKFILL !== "1") {
+    for (const w of candidates) {
+      try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) stats.record(t, sig); }
+      catch (e) { console.error("[backfill]", w, (e as Error).message); }
+    }
+  }
+  rerank();
+  await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
+  setInterval(rerank, 60 * 60 * 1000);
+
+  // stop-loss / take-profit loop
+  setInterval(async () => {
+    const mints = engine.openPositions.map((p) => p.mint);
+    if (!mints.length) return;
+    try {
+      const px = await tokenPricesSol(mints);
+      for (const [m, p] of Object.entries(px)) await engine.onPrice(m, p, Date.now());
+    } catch (e) { console.error("[prices]", (e as Error).message); }
+  }, 5000);
+
+  startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
+    "GET /api/state": () => engine.state,
+    "GET /api/names": () => names,
+    // Encrypted with BOT_WALLET_PASSPHRASE: save it as BOT_WALLET_ENCRYPTED so a redeploy never loses the wallet.
+    "GET /api/wallet-backup": () => ({ BOT_WALLET_ENCRYPTED: exportBotWallet(bot, env.BOT_WALLET_PASSPHRASE!), saved: !!env.BOT_WALLET_ENCRYPTED }),
+    "GET /api/history": () => engine.history.slice(-200).reverse(),
+    "GET /api/events": () => engine.events.slice(-200).reverse(),
+    "GET /api/traders": () => stats.stats().sort((a, b) => b.realizedPnlSol7d - a.realizedPnlSol7d),
+    "GET /api/wallet": async () => ({
+      address: bot.publicKey.toBase58(), owner: owner?.toBase58() ?? null, mode: cfg.mode,
+      balanceSol: (await conn.getBalance(bot.publicKey)) / LAMPORTS_PER_SOL, solEur: await solEur.solEur(),
+    }),
+    "POST /api/start": () => { engine.enabled = true; save(); return engine.state; },
+    "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
+    "POST /api/config": (b) => {
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses"] as const;
+      const patch: Partial<Config> = {};
+      for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
+      engine.updateConfig(patch); save(); return engine.state;
+    },
+    "POST /api/close-all": async () => {
+      const px = await tokenPricesSol(engine.openPositions.map((p) => p.mint));
+      await engine.closeAll(Date.now(), px); return engine.state;
+    },
+    // Funds can only ever go back to the owner's own Phantom address.
+    "POST /api/withdraw": async (b) => {
+      if (!owner) throw new Error("OWNER_WALLET not set");
+      const bal = await conn.getBalance(bot.publicKey);
+      const lamports = b.all ? bal - 10_000 : Math.floor(Number(b.amountSol) * LAMPORTS_PER_SOL);
+      if (!(lamports > 0) || lamports > bal - 5_000) throw new Error("invalid amount");
+      const tx = new Transaction().add(SystemProgram.transfer({ fromPubkey: bot.publicKey, toPubkey: owner, lamports }));
+      return { signature: await sendAndConfirmTransaction(conn, tx, [bot]) };
+    },
+  }, env.STATIC_DIR ?? "./public");
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,20 @@
+{
+  "name": "pump-copytrader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Copy-trading engine for pump.fun (simulation mode by default)",
+  "scripts": {
+    "start": "node --env-file=.env --experimental-strip-types src/main.ts",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "sim": "node --experimental-strip-types src/demo.ts",
+    "check-parser": "node --experimental-strip-types scripts/live-parse.ts"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=22.6"
+  }
+}

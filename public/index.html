@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PumpCopy">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.svg">
+<title>PumpCopy</title>
+<style>
+  :root { --bg:#0b0d12; --card:#151922; --line:#232937; --text:#e8ebf1; --muted:#8a93a6; --green:#3ddc97; --red:#ff5d6c; --orange:#ffb547; --blue:#5aa9ff; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font: 16px/1.5 -apple-system, "SF Arabic", system-ui, sans-serif;
+         padding: env(safe-area-inset-top) 0 calc(72px + env(safe-area-inset-bottom)); }
+  header { padding: 16px 16px 4px; display:flex; align-items:center; justify-content:space-between; }
+  h1 { font-size: 26px; margin: 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; margin:12px 16px; padding:14px 16px; }
+  .card h2 { font-size:14px; color:var(--muted); margin:0 0 8px; font-weight:600; }
+  .row { display:flex; justify-content:space-between; align-items:center; padding:7px 0; border-bottom:1px solid var(--line); gap:12px; }
+  .row:last-child { border-bottom:0; }
+  .muted { color:var(--muted); font-size:13px; }
+  .mono { font-family: ui-monospace, Menlo, monospace; direction:ltr; unicode-bidi:embed; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  .big { font-size:34px; font-weight:700; }
+  .pill { font-size:12px; font-weight:700; padding:3px 10px; border-radius:99px; }
+  .sim { background:#5aa9ff33; color:var(--blue); } .real { background:#ff5d6c33; color:var(--red); }
+  button { width:100%; border:0; border-radius:12px; padding:13px; font-size:16px; font-weight:600; margin-top:8px; background:#232937; color:var(--text); }
+  button.primary { background:var(--green); color:#04130c; } button.danger { background:#ff5d6c22; color:var(--red); }
+  button:disabled { opacity:.5; }
+  input { width:100%; background:#0b0d12; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:11px; font-size:16px; margin:4px 0 8px; direction:ltr; }
+  label { font-size:13px; color:var(--muted); }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:#10131acc; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+        border-top:1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+  nav a { flex:1; text-align:center; padding:10px 0 8px; font-size:11px; color:var(--muted); text-decoration:none; }
+  nav a span { display:block; font-size:20px; }
+  nav a.on { color:var(--green); }
+  .hidden { display:none; }
+  .stepper { display:flex; align-items:center; gap:10px; }
+  .stepper button { width:40px; height:36px; padding:0; margin:0; font-size:20px; }
+  .toast { position:fixed; top:calc(12px + env(safe-area-inset-top)); left:16px; right:16px; background:#232937; padding:12px 14px; border-radius:12px; z-index:9; }
+  .warn { color:var(--orange); font-size:13px; }
+  .star { color:#ffd84d; }
+</style>
+</head>
+<body>
+<div id="toast" class="toast hidden"></div>
+
+<section id="v-home">
+  <header><h1>نسخ الصفقات</h1><span id="mode" class="pill sim">محاكاة</span></header>
+  <div id="needSetup" class="card hidden">أضف رمز الدخول من تبويب <b>الإعدادات</b> أولاً.</div>
+  <div class="card">
+    <h2>الربح / الخسارة الكلي</h2>
+    <div id="total" class="big">—</div>
+    <div class="row"><span>اليوم</span><b id="day">—</b></div>
+    <div class="row"><span>الحالة</span><b id="status">—</b></div>
+    <div class="row"><span>المتداول الحالي</span><b id="active">—</b></div>
+    <div class="row"><span>خسائر متتالية</span><b id="losses">—</b></div>
+    <button id="toggle" class="primary">تشغيل البوت</button>
+    <button id="closeAll" class="danger hidden">بيع كل الصفقات المفتوحة</button>
+  </div>
+  <div class="card"><h2 id="openTitle">الصفقات المفتوحة</h2><div id="open"></div></div>
+</section>
+
+<section id="v-traders" class="hidden">
+  <header><h1>المتداولون</h1></header>
+  <div class="card"><h2>الترتيب (يُعاد كل ساعة حسب ربح آخر 7 أيام)</h2><div id="ranking"></div></div>
+</section>
+
+<section id="v-history" class="hidden">
+  <header><h1>السجل</h1></header>
+  <div class="card"><div id="history"></div></div>
+</section>
+
+<section id="v-wallet" class="hidden">
+  <header><h1>المحفظة</h1></header>
+  <div class="card">
+    <h2>محفظة البوت (منفصلة عن Phantom)</h2>
+    <div class="row"><span>الرصيد</span><b id="bal">—</b></div>
+    <div class="row"><span>العنوان</span><span id="botAddr" class="mono">—</span></div>
+    <button id="copyAddr">نسخ عنوان البوت</button>
+  </div>
+  <div class="card">
+    <h2>تمويل من Phantom</h2>
+    <div class="stepper"><button data-f="-50">−</button><b id="fundEur" style="flex:1;text-align:center">200 €</b><button data-f="50">+</button></div>
+    <div id="fundSol" class="muted" style="text-align:center">—</div>
+    <button id="fund" class="primary">فتح Phantom للتحويل</button>
+    <p class="warn">ضع فقط مبلغاً تقبل خسارته بالكامل.</p>
+  </div>
+  <div class="card">
+    <h2>محفظة Phantom الخاصة بك</h2>
+    <div class="row"><span>العنوان</span><span id="phantomAddr" class="mono">غير مربوطة</span></div>
+    <div class="row"><span>عنوان السحب في الخادم</span><span id="ownerAddr" class="mono">—</span></div>
+    <div id="ownerWarn" class="warn hidden">عنوان السحب في الخادم مختلف عن محفظتك في Phantom.</div>
+    <button id="connect">ربط Phantom</button>
+    <p class="muted">نطلب فقط عنوانك العام. لن نطلب أبداً عبارة الاسترداد.</p>
+    <button id="withdraw" class="danger">سحب كل الرصيد إلى Phantom</button>
+  </div>
+</section>
+
+<section id="v-settings" class="hidden">
+  <header><h1>الإعدادات</h1></header>
+  <div class="card">
+    <h2>الدخول</h2>
+    <label>رمز الدخول (API_TOKEN)</label>
+    <input id="token" type="password" autocomplete="off" placeholder="API_TOKEN">
+    <button id="saveToken" class="primary">حفظ واختبار</button>
+  </div>
+  <div id="rules" class="card hidden">
+    <h2>قواعد التداول</h2>
+    <div id="ruleRows"></div>
+    <button id="saveRules" class="primary">حفظ القواعد</button>
+    <p class="muted">التحويل إلى أموال حقيقية يتم فقط من إعدادات الخادم، وليس من هنا.</p>
+  </div>
+  <div id="backup" class="card hidden">
+    <h2>نسخة احتياطية لمحفظة البوت</h2>
+    <p id="backupState" class="muted"></p>
+    <button id="copyBackup">نسخ النسخة الاحتياطية المشفرة</button>
+    <p class="muted">الصقها في متغير <span class="mono">BOT_WALLET_ENCRYPTED</span> في إعدادات Railway. بدون كلمة المرور لا يمكن لأحد استخدامها.</p>
+  </div>
+</section>
+
+<nav>
+  <a href="#home" class="on"><span>📈</span>الرئيسية</a>
+  <a href="#traders"><span>👥</span>المتداولون</a>
+  <a href="#history"><span>🧾</span>السجل</a>
+  <a href="#wallet"><span>👛</span>المحفظة</a>
+  <a href="#settings"><span>⚙️</span>الإعدادات</a>
+</nav>
+
+<script src="/nacl.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Generate the Xcode project on a Mac:  brew install xcodegen && xcodegen
+name: PumpCopy
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget: { iOS: "17.0" }
+packages:
+  TweetNacl:
+    url: https://github.com/bitmark-inc/tweetnacl-swiftwrap
+    from: 1.1.0
+targets:
+  PumpCopy:
+    type: application
+    platform: iOS
+    sources: [PumpCopy]
+    dependencies:
+      - package: TweetNacl
+    info:
+      path: PumpCopy/Info.plist
+      properties:
+        CFBundleDisplayName: PumpCopy
+        CFBundleDevelopmentRegion: ar
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [pumpcopy]
+        LSApplicationQueriesSchemes: [phantom, solana]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.example.pumpcopy
+      SWIFT_VERSION: "5.9"

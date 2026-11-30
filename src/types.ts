@@ -1,0 +1,67 @@
+// pump.fun has no devnet: "simulation" = live mainnet data + paper fills.
+export type Mode = "simulation" | "mainnet";
+
+export interface Config {
+  mode: Mode;
+  entryEur: number;            // size of each entry in EUR (paid in SOL)
+  maxConsecutiveLosses: number; // switch trader after this many losses in a row
+  stopLossPct: number;          // e.g. 0.30 = sell if position is down 30%
+  takeProfitPct: number | null; // optional, e.g. 1.0 = +100%
+  maxOpenPositions: number;
+  dailyLossLimitEur: number;    // bot pauses for the day once hit
+  slippagePct: number;          // simulated slippage per fill
+  feePct: number;               // pump.fun fee per fill (~1%)
+  topN: number;                 // how many traders to keep in the ranking
+}
+
+export interface TraderStats {
+  wallet: string;
+  realizedPnlSol7d: number;
+  trades7d: number;
+  winRate7d: number; // 0..1
+}
+
+/** A swap made by a followed trader, as seen on-chain. */
+export interface TraderTrade {
+  wallet: string;
+  mint: string;
+  side: "buy" | "sell";
+  priceSol: number;   // price per token in SOL at the time of the trader's fill
+  fraction?: number;  // for sells: share of the trader's position sold (0..1], default 1
+  ts: number;
+}
+
+export interface Position {
+  id: number;
+  mint: string;
+  trader: string;
+  tokens: number;
+  costSol: number;
+  costEur: number;
+  entryPriceSol: number;
+  openedAt: number;
+}
+
+export interface ClosedTrade extends Position {
+  proceedsSol: number;
+  pnlSol: number;
+  pnlEur: number;
+  closedAt: number;
+  reason: "trader_sold" | "stop_loss" | "take_profit" | "manual";
+}
+
+export type EngineEvent =
+  | { type: "opened"; position: Position }
+  | { type: "closed"; trade: ClosedTrade }
+  | { type: "switched_trader"; from: string; to: string; reason: string }
+  | { type: "skipped"; reason: string; trade: TraderTrade }
+  | { type: "paused"; reason: string };
+
+export interface Executor {
+  buy(mint: string, solAmount: number, refPriceSol: number): Promise<{ tokens: number; priceSol: number }>;
+  sell(mint: string, tokens: number, refPriceSol: number): Promise<{ solOut: number; priceSol: number }>;
+}
+
+export interface PriceFeed {
+  solEur(): Promise<number>;
+}
