@@ -8,6 +8,7 @@ export interface Config {
   minSafetyScore: number;       // AI trader: skip tokens below this safety score (0 = off)
   minBuzzScore: number;         // AI trader: skip tokens below this buzz score (0 = off)
   aiReview: number;             // 1 = ask Claude before copying (needs ANTHROPIC_API_KEY), 0 = off
+  maxHoldMinutes: number;       // sell anyway after this long (0 = off), in case the trader's exit is missed
   idleSwitchSeconds: number;    // rotate while the followed trader is quiet; first buyer wins (0 = off)
   stopLossPct: number;          // e.g. 0.30 = sell if position is down 30%
   takeProfitPct: number | null; // optional, e.g. 1.0 = +100%
@@ -48,6 +49,7 @@ export interface Position {
   solEurAtEntry?: number;
   solUsdAtEntry?: number;
   checks?: { safety: number | null; buzz: number | null; why: string };
+  traderSeenHolding?: boolean; // we saw the copied trader holding this token (for exit detection)
   lastPriceSol?: number;    // latest seen price, for live profit/loss
   lastPriceAt?: number;
 }
@@ -59,7 +61,7 @@ export interface ClosedTrade extends Position {
   pnlSol: number;
   pnlEur: number;
   closedAt: number;
-  reason: "trader_sold" | "stop_loss" | "take_profit" | "manual";
+  reason: "trader_sold" | "trader_exited" | "stop_loss" | "take_profit" | "max_hold" | "manual";
 }
 
 export type EngineEvent =

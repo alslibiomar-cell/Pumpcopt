@@ -122,7 +122,7 @@ export class CopyEngine {
     this.rollDay(t.ts);
     this.lastSeen[t.wallet] = Math.max(this.lastSeen[t.wallet] ?? 0, t.ts);
     const held = this.positions.get(t.mint);
-    if (held && t.ts >= (held.lastPriceAt ?? 0)) { held.lastPriceSol = t.priceSol; held.lastPriceAt = t.ts; }
+    if (held && t.ts >= (held.lastPriceAt ?? 0)) await this.onPrice(t.mint, t.priceSol, t.ts); // stop-loss on every fill we see
     if (t.side === "buy") this.checkIdle(t.ts, t.wallet); // first buyer while hunting becomes the followed trader
     if (t.side === "buy") return this.handleBuy(t);
     return this.handleSell(t);
@@ -211,6 +211,22 @@ export class CopyEngine {
     else if (this.cfg.takeProfitPct !== null && change >= this.cfg.takeProfitPct) await this.close(p, priceSol, "take_profit", ts);
   }
 
+  /** Periodic safety net: max holding time. */
+  async checkTimeouts(now: number, prices: Record<string, number>) {
+    const limit = (this.cfg.maxHoldMinutes ?? 0) * 60_000;
+    if (!limit) return;
+    for (const p of this.openPositions)
+      if (now - p.openedAt >= limit) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, "max_hold", now);
+  }
+
+  /** The copied trader no longer holds the token (sold through a route we did not see): follow them out. */
+  async traderExited(mint: string, ts: number, priceSol?: number) {
+    const p = this.positions.get(mint);
+    if (p) await this.close(p, priceSol ?? p.lastPriceSol ?? p.entryPriceSol, "trader_exited", ts);
+  }
+
+  markTraderHolding(mint: string) { const p = this.positions.get(mint); if (p) p.traderSeenHolding = true; }
+
   async closeAll(ts: number, prices: Record<string, number>) {
     for (const p of this.openPositions) await this.close(p, prices[p.mint] ?? p.entryPriceSol, "manual", ts);
   }
@@ -227,9 +243,11 @@ export class CopyEngine {
     }
     this.closing.delete(p.mint);
     this.positions.delete(p.mint);
-    const solEur = await this.prices.solEur();
+    // a price-feed outage must never lose a closed trade
+    const solEur = await this.prices.solEur().catch(() => p.solEurAtEntry ?? p.costEur / p.costSol);
+    const solUsdAtExit = await this.prices.solUsd?.().catch(() => p.solUsdAtEntry);
     const pnlSol = fill.solOut - p.costSol;
-    const trade: ClosedTrade = { ...p, proceedsSol: fill.solOut, exitPriceSol: fill.priceSol, solUsdAtExit: await this.prices.solUsd?.(), pnlSol, pnlEur: pnlSol * solEur, closedAt: ts, reason };
+    const trade: ClosedTrade = { ...p, proceedsSol: fill.solOut, exitPriceSol: fill.priceSol, solUsdAtExit, pnlSol, pnlEur: pnlSol * solEur, closedAt: ts, reason };
     this.history.push(trade);
     this.dayPnlEur += trade.pnlEur;
     this.emit({ type: "closed", trade });

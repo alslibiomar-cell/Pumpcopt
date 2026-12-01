@@ -36,7 +36,10 @@ export function parsePumpTrade(tx: ParsedTxLike, wallet: string): TraderTrade | 
   const keys = tx.transaction.message.accountKeys.map(key);
   const i = keys.indexOf(wallet);
   if (i < 0) return null;
-  const solDelta = (tx.meta.postBalances[i] - tx.meta.preBalances[i]) / 1e9;
+  let solDelta = (tx.meta.postBalances[i] - tx.meta.preBalances[i]) / 1e9;
+  const wsol = (arr: typeof tx.meta.preTokenBalances) =>
+    (arr ?? []).filter((b) => b.owner === wallet && b.mint === WSOL).reduce((s, b) => s + (b.uiTokenAmount.uiAmount ?? 0), 0);
+  solDelta += wsol(tx.meta.postTokenBalances) - wsol(tx.meta.preTokenBalances);
 
   const sum = (arr: { mint: string; owner?: string; uiTokenAmount: { uiAmount: number | null } }[] | null | undefined) => {
     const m = new Map<string, number>();

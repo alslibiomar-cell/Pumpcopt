@@ -90,10 +90,24 @@ async function main() {
     const mints = engine.openPositions.map((p) => p.mint);
     if (!mints.length) return;
     try {
-      const px = await tokenPricesSol(mints);
+      const px = await tokenPricesSol(conn, mints);
       for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); await engine.onPrice(m, p, Date.now()); }
+      await engine.checkTimeouts(Date.now(), px);
     } catch (e) { console.error("[prices]", (e as Error).message); }
   }, 5000);
+
+  // Exit detection: if the copied trader's balance of a token we hold drops to zero, they sold
+  // (maybe through a route or wallet transfer we did not parse) -> we sell too.
+  setInterval(async () => {
+    for (const p of engine.openPositions) {
+      try {
+        const r = await conn.getParsedTokenAccountsByOwner(new PublicKey(p.trader), { mint: new PublicKey(p.mint) });
+        const bal = r.value.reduce((s, a) => s + ((a.account.data as any).parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
+        if (bal > 1) engine.markTraderHolding(p.mint);
+        else if (p.traderSeenHolding) await engine.traderExited(p.mint, Date.now()); // never seen holding: other wallet/route, rely on stop-loss + max hold
+      } catch (e) { console.error("[exit-check]", (e as Error).message); }
+    }
+  }, 20_000);
 
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
     "GET /api/state": () => engine.state,
@@ -125,13 +139,13 @@ async function main() {
     "POST /api/start": () => { engine.enabled = true; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
     "POST /api/config": (b) => {
-      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview"] as const;
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
       engine.updateConfig(patch); save(); return engine.state;
     },
     "POST /api/close-all": async () => {
-      const px = await tokenPricesSol(engine.openPositions.map((p) => p.mint));
+      const px = await tokenPricesSol(conn, engine.openPositions.map((p) => p.mint));
       await engine.closeAll(Date.now(), px); return engine.state;
     },
     // Funds can only ever go back to the owner's own Phantom address.

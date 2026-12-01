@@ -44,7 +44,7 @@ function show() {
 addEventListener("hashchange", show);
 
 // ---------- views ----------
-const reasons = { trader_sold: "باع المتداول", stop_loss: "وقف خسارة", take_profit: "جني ربح", manual: "يدوي" };
+const reasons = { trader_sold: "باع المتداول", trader_exited: "خرج المتداول", stop_loss: "وقف خسارة", take_profit: "جني ربح", max_hold: "انتهت المدة القصوى", manual: "يدوي" };
 
 function renderHome() {
   const s = S.state; if (!s) return;
@@ -248,6 +248,7 @@ const RULES = [
   ["aiReview", "🤖 مراجعة Claude قبل النسخ (1 = تشغيل)", 1, 0, 1, 1],
   ["stopLossPct", "وقف الخسارة (%)", 5, 5, 90, 100],
   ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
+  ["maxHoldMinutes", "أقصى مدة للصفقة (دقيقة، 0 = بلا حد)", 5, 0, 1440, 1],
   ["dailyLossLimitEur", "حد الخسارة اليومي (€)", 25, 25, 1000, 1],
 ];
 let draft = {};
