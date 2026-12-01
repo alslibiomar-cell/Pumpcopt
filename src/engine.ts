@@ -1,4 +1,5 @@
 import type { ClosedTrade, Config, EngineEvent, Executor, Position, PriceFeed, TraderTrade } from "./types.ts";
+import type { CheckReport } from "./checks.ts";
 
 /**
  * Copies one trader at a time from a ranked list. After `maxConsecutiveLosses`
@@ -22,6 +23,9 @@ export class CopyEngine {
   /** When false, no new entries are opened; open positions still follow exits. */
   enabled = true;
   onEvent?: (e: EngineEvent) => void;
+  /** Optional pre-buy screen (the "AI trader"). */
+  screen?: (t: TraderTrade) => Promise<CheckReport>;
+  readonly checks: CheckReport[] = [];
   readonly history: ClosedTrade[] = [];
   readonly events: EngineEvent[] = [];
 
@@ -85,7 +89,7 @@ export class CopyEngine {
       positions: this.openPositions, nextId: this.nextId, dayKey: this.dayKey, dayPnlEur: this.dayPnlEur,
       paused: this.paused, enabled: this.enabled, history: this.history, events: this.events,
       lastSeen: this.lastSeen, followingSince: this.followingSince,
-      config: { ...this.cfg },
+      config: { ...this.cfg }, checks: this.checks.slice(0, 50),
     };
   }
 
@@ -95,6 +99,7 @@ export class CopyEngine {
     this.nextId = j.nextId; this.dayKey = j.dayKey; this.dayPnlEur = j.dayPnlEur;
     this.paused = j.paused; this.enabled = j.enabled;
     this.lastSeen = j.lastSeen ?? {}; this.followingSince = j.followingSince ?? 0;
+    if (j.checks) this.checks.push(...j.checks);
     if (j.config) this.updateConfig(j.config); // keeps rules edited in the app across restarts (never the mode)
     this.history.push(...j.history); this.events.push(...j.events);
   }
@@ -165,6 +170,14 @@ export class CopyEngine {
   private async openPosition(t: TraderTrade) {
     const skip = (reason: string) => this.emit({ type: "skipped", reason, trade: t });
 
+    let report: CheckReport | undefined;
+    if (this.screen) {
+      try { report = await this.screen(t); }
+      catch (err) { return skip(`check failed: ${(err as Error).message}`); }
+      this.checks.unshift(report);
+      if (this.checks.length > 100) this.checks.length = 100;
+      if (report.decision === "skip") return skip(`AI: ${report.why}`);
+    }
     const solEur = await this.prices.solEur();
     const sol = this.cfg.entryEur / solEur;
     let fill;
@@ -175,6 +188,7 @@ export class CopyEngine {
       costSol: sol, costEur: this.cfg.entryEur, entryPriceSol: fill.priceSol, openedAt: t.ts,
       traderPriceSol: t.priceSol, solEurAtEntry: solEur, solUsdAtEntry: await this.prices.solUsd?.(),
       lastPriceSol: fill.priceSol, lastPriceAt: t.ts,
+      checks: report ? { safety: report.safety, buzz: report.buzz, why: report.why } : undefined,
     };
     this.positions.set(t.mint, p);
     this.emit({ type: "opened", position: p });

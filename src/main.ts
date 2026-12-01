@@ -13,6 +13,7 @@ import { loadOrCreateBotWallet, exportBotWallet } from "./wallet.ts";
 import { startApi } from "./server.ts";
 import { ActivityTracker } from "./activity.ts";
 import { LocalSamples, geckoCandles } from "./candles.ts";
+import { AiReviewer, screenToken } from "./checks.ts";
 import type { Config } from "./types.ts";
 
 const env = process.env;
@@ -40,6 +41,8 @@ const solEur = env.FIXED_SOL_EUR ? new FixedPrice(Number(env.FIXED_SOL_EUR)) : n
 const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
 const engine = new CopyEngine(cfg, exec, solEur);
 const stats = new StatsTracker();
+const ai = new AiReviewer();
+engine.screen = (t) => screenToken(conn, ai, t.mint, t.wallet, cfg);
 const watcher = new WalletWatcher(conn);
 
 const activity = new ActivityTracker();
@@ -69,7 +72,7 @@ function rerank() {
 }
 
 async function main() {
-  console.log(`[boot] mode=${cfg.mode} bot wallet=${bot.publicKey.toBase58()}`);
+  console.log(`[boot] mode=${cfg.mode} bot wallet=${bot.publicKey.toBase58()} ai=${ai.enabled ? ai.model : "off"}`);
   if (!candidates.length) console.warn("[boot] candidates.json is empty: add trader wallets to copy");
   if (env.SKIP_BACKFILL !== "1") {
     for (const w of candidates) {
@@ -95,6 +98,7 @@ async function main() {
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
     "GET /api/state": () => engine.state,
     "GET /api/names": () => names,
+    "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.model, checks: engine.checks.slice(0, 50) }),
     "GET /api/activity": () => activity.summary(candidates),
     // Candles around a trade: GeckoTerminal first, our own price samples as fallback.
     "GET /api/candles": async (q) => {
@@ -121,7 +125,7 @@ async function main() {
     "POST /api/start": () => { engine.enabled = true; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
     "POST /api/config": (b) => {
-      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds"] as const;
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
       engine.updateConfig(patch); save(); return engine.state;

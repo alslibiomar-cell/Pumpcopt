@@ -5,6 +5,9 @@ export interface Config {
   mode: Mode;
   entryEur: number;            // size of each entry in EUR (paid in SOL)
   maxConsecutiveLosses: number; // switch trader after this many losses in a row
+  minSafetyScore: number;       // AI trader: skip tokens below this safety score (0 = off)
+  minBuzzScore: number;         // AI trader: skip tokens below this buzz score (0 = off)
+  aiReview: number;             // 1 = ask Claude before copying (needs ANTHROPIC_API_KEY), 0 = off
   idleSwitchSeconds: number;    // rotate while the followed trader is quiet; first buyer wins (0 = off)
   stopLossPct: number;          // e.g. 0.30 = sell if position is down 30%
   takeProfitPct: number | null; // optional, e.g. 1.0 = +100%
@@ -44,6 +47,7 @@ export interface Position {
   traderPriceSol?: number;  // what the copied trader paid, to compare with our fill
   solEurAtEntry?: number;
   solUsdAtEntry?: number;
+  checks?: { safety: number | null; buzz: number | null; why: string };
   lastPriceSol?: number;    // latest seen price, for live profit/loss
   lastPriceAt?: number;
 }

@@ -65,3 +65,17 @@ test("open positions show live profit/loss", async () => {
   assert.ok(Math.abs(p.pnlEurNow! - 10) < 1e-9); // 50 EUR * 20%
   assert.ok(Math.abs(e.state.openPnlEur - 10) < 1e-9);
 });
+
+test("AI trader: a failed screen skips the copy, a passed one opens it with the scores", async () => {
+  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
+  e.setRanking(["A", "B"]);
+  e.screen = async (t) => ({ mint: t.mint, trader: t.wallet, at: 0, safety: t.mint === "bad" ? 20 : 90, buzz: 50,
+    safetyNotes: [], buzzNotes: [], info: {}, decision: t.mint === "bad" ? "skip" : "copy", why: t.mint === "bad" ? "rug" : "ok" });
+  await e.onTraderTrade({ wallet: "A", mint: "bad", side: "buy", priceSol: 1, ts: Date.now() });
+  assert.equal(e.openPositions.length, 0);
+  assert.ok(e.events.some((x) => x.type === "skipped" && x.reason.includes("rug")));
+  await e.onTraderTrade({ wallet: "A", mint: "good", side: "buy", priceSol: 1, ts: Date.now() });
+  assert.deepEqual(e.openPositions[0].checks, { safety: 90, buzz: 50, why: "ok" });
+  assert.equal(e.checks.length, 2);
+});

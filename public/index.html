@@ -50,6 +50,11 @@
   .tap { cursor:pointer; }
   .back { color:var(--green); text-decoration:none; font-size:16px; }
   svg text { font-family:-apple-system, system-ui, sans-serif; }
+  details summary { list-style:none; cursor:pointer; }
+  details summary::-webkit-details-marker { display:none; }
+  .badge { font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:#232937; }
+  .b-good { background:#3ddc9726; color:var(--green); } .b-mid { background:#ffb54726; color:var(--orange); } .b-bad { background:#ff5d6c26; color:var(--red); }
+  .notes { margin:6px 0 2px; padding-inline-start:16px; font-size:13px; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -70,6 +75,7 @@
     <button id="closeAll" class="danger hidden">بيع كل الصفقات المفتوحة</button>
   </div>
   <div class="card"><h2 id="openTitle">الصفقات المفتوحة</h2><div id="open"></div></div>
+  <div class="card"><h2>🤖 المتداول الذكي: آخر الفحوصات</h2><div id="aiStatus" class="muted"></div><div id="checks"></div></div>
 </section>
 
 <section id="v-traders" class="hidden">
