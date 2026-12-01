@@ -34,6 +34,9 @@ export class StatsTracker {
     this.closed.set(t.wallet, arr);
   }
 
+  /** Closed round trips per wallet (pnlSol per 1 SOL entry), for the compare page. */
+  get closedTrades(): ReadonlyMap<string, Closed[]> { return this.closed; }
+
   /** Stats are in "per 1 SOL entry" units, which is what matters for a fixed-size copier. */
   stats(now = Date.now()): TraderStats[] {
     const out: TraderStats[] = [];

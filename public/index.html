@@ -54,6 +54,11 @@
   details summary::-webkit-details-marker { display:none; }
   .badge { font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:#232937; }
   .b-good { background:#3ddc9726; color:var(--green); } .b-mid { background:#ffb54726; color:var(--orange); } .b-bad { background:#ff5d6c26; color:var(--red); }
+  .cmp { display:grid; grid-template-columns: 1.1fr 1fr 1fr 1fr; gap:0; font-size:13px; }
+  .cmp > div { padding:7px 4px; border-bottom:1px solid var(--line); text-align:center; }
+  .cmp > div.h { font-weight:700; font-size:12px; color:var(--muted); }
+  .cmp > div.l { text-align:start; color:var(--muted); }
+  .cmp > div.win { background:#3ddc9714; }
   .notes { margin:6px 0 2px; padding-inline-start:16px; font-size:13px; color:var(--muted); }
 </style>
 </head>
@@ -63,8 +68,8 @@
 <section id="v-home">
   <header><h1>نسخ الصفقات</h1><span id="mode" class="pill sim">محاكاة</span></header>
   <div id="needSetup" class="card hidden">أضف رمز الدخول من تبويب <b>الإعدادات</b> أولاً.</div>
-  <div class="card">
-    <h2>الربح / الخسارة الكلي</h2>
+  <div class="card" style="border-color:#3ddc9755">
+    <h2>🤖 وكيلنا الذكي (ينسخ فقط بعد الفحص)</h2>
     <div id="total" class="big">—</div>
     <div class="row"><span>اليوم</span><b id="day">—</b></div>
     <div class="row"><span>الصفقات المفتوحة الآن</span><b id="openPnl">—</b></div>
@@ -75,6 +80,12 @@
     <button id="closeAll" class="danger hidden">بيع كل الصفقات المفتوحة</button>
   </div>
   <div class="card"><h2 id="openTitle">الصفقات المفتوحة</h2><div id="open"></div></div>
+  <div class="card" style="border-color:#5aa9ff55">
+    <h2>👥 نسخ المتداولين بدون فلتر (محاكاة للمقارنة)</h2>
+    <div id="plainTotal" class="big">—</div>
+    <div id="plainRows"></div>
+    <a href="#compare" class="back" style="display:block;margin-top:8px">المقارنة الكاملة ←</a>
+  </div>
   <div class="card"><h2>🤖 المتداول الذكي: آخر الفحوصات</h2><div id="aiStatus" class="muted"></div><div id="checks"></div></div>
 </section>
 
@@ -90,6 +101,19 @@
   <div class="card"><h2 id="tradeTitle">الصفقة</h2><div id="chart"><div class="muted">جارٍ تحميل الشارت…</div></div>
     <div id="chartSrc" class="muted" style="margin-top:4px"></div></div>
   <div class="card"><h2>التفاصيل</h2><div id="tradeRows"></div></div>
+</section>
+
+<section id="v-compare" class="hidden">
+  <header><h1>المقارنة</h1><span class="pill sim">محاكاة</span></header>
+  <div class="card"><h2 id="cmpSince">—</h2><div id="cmpTable"></div></div>
+  <div class="card"><h2>النتيجة</h2><div id="cmpVerdict"></div></div>
+  <div class="card"><h2>كل متداول (نتائجه الحقيقية بحجم دخولنا)</h2><div id="cmpTraders"></div></div>
+  <div class="card">
+    <p class="muted">• <b>المتداولون</b>: ربحهم الفعلي بأسعارهم لو دخلنا بنفس المبلغ في كل صفقة لهم، بدون رسوم ولا تأخير.<br>
+    • <b>نسخ بدون فلتر</b>: البوت ينسخ كل شراء للمتداول المتابَع بنفس القواعد، مع الرسوم والانزلاق.<br>
+    • <b>وكيلنا الذكي</b>: نفس الشيء لكن يتجاهل التوكنات التي يرفضها فحص الأمان والانتشار والذكاء الاصطناعي.</p>
+    <button id="cmpReset">بدء مقارنة جديدة من الآن</button>
+  </div>
 </section>
 
 <section id="v-history" class="hidden">
@@ -148,6 +172,7 @@
 <nav>
   <a href="#home" class="on"><span>📈</span>الرئيسية</a>
   <a href="#traders"><span>👥</span>المتداولون</a>
+  <a href="#compare"><span>⚖️</span>المقارنة</a>
   <a href="#history"><span>🧾</span>السجل</a>
   <a href="#wallet"><span>👛</span>المحفظة</a>
   <a href="#settings"><span>⚙️</span>الإعدادات</a>

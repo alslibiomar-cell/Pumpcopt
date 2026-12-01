@@ -96,6 +96,60 @@ async function renderChecks() {
     </details>`).join("") : `<div class="muted">لم يُفحص أي توكن بعد. الفحص يحدث عندما يشتري المتداول.</div>`;
 }
 
+// ---------- compare: real traders vs plain copy vs our AI agent ----------
+const pctTxt = (v) => (v == null ? "—" : `\u2066${Math.round(v * 100)}%\u2069`);
+const eurTxt = (v) => (v == null ? "—" : eur(v));
+const sinceTxt = (t) => new Date(t).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function renderPlainHome(c) {
+  const p = c.plain;
+  $("plainTotal").textContent = eur(p.pnlEur); $("plainTotal").className = `big ${cls(p.pnlEur)}`;
+  $("plainRows").innerHTML = `
+    <div class="row"><span>صفقات مغلقة</span><b>${p.closed} · فوز ${pctTxt(p.winRate)}</b></div>
+    <div class="row"><span>مفتوحة الآن</span><b class="${p.open ? cls(p.openPnlEur) : ""}">${p.open ? `${p.open} · ${eur(p.openPnlEur)}` : "—"}</b></div>
+    <div class="row"><span>يتابع الآن</span><b>${esc(label(p.activeTrader))}</b></div>
+    <div class="row"><span>وكيلنا الذكي في نفس الفترة</span><b class="${cls(c.ai.pnlEur)}">${eur(c.ai.pnlEur)}</b></div>`;
+}
+
+async function renderCompare(c) {
+  c = c || (await api("GET", "/api/compare"));
+  const t = c.traders, p = c.plain, a = c.ai;
+  $("cmpSince").textContent = `منذ ${sinceTxt(c.since)} · دخول ${c.entryEur} € لكل صفقة`;
+  const best = (vals) => { const xs = vals.filter((v) => v != null); return xs.length ? vals.indexOf(Math.max(...xs)) : -1; };
+  const row = (name, vals, fmt, colorize = false, mark = true) => {
+    const w = mark ? best(vals) : -1;
+    return `<div class="l">${name}</div>` + vals.map((v, i) => `<div class="${i === w ? "win" : ""} ${colorize && v != null ? cls(v) : ""}">${v === undefined ? "—" : fmt(v)}</div>`).join("");
+  };
+  $("cmpTable").innerHTML = `<div class="cmp">
+    <div class="h"></div><div class="h">👤 المتداولون</div><div class="h">👥 نسخ بدون فلتر</div><div class="h">🤖 وكيلنا</div>
+    ${row("صفقات مغلقة", [t.closed, p.closed, a.closed], (v) => v, false, false)}
+    ${row("نسبة الفوز", [t.winRate, p.winRate, a.winRate], pctTxt)}
+    ${row("الربح / الخسارة", [t.pnlEur, p.pnlEur, a.pnlEur], eurTxt, true)}
+    ${row("متوسط الصفقة", [t.avgEur, p.avgEur, a.avgEur], eurTxt, true)}
+    ${row("أفضل صفقة", [undefined, p.bestEur, a.bestEur], eurTxt, true)}
+    ${row("أسوأ صفقة", [undefined, p.worstEur, a.worstEur], eurTxt, true)}
+    ${row("مفتوحة الآن", [undefined, p.open ? p.openPnlEur : null, a.open ? a.openPnlEur : null], eurTxt, true)}
+  </div>`;
+  const f = c.filter, n = a.closed + p.closed;
+  const lines = [];
+  if (!n) lines.push(`<div class="muted">لا توجد صفقات مغلقة بعد في هذه الفترة. اترك البوت يعمل وارجع لاحقاً.</div>`);
+  else {
+    const diff = a.pnlEur - p.pnlEur;
+    lines.push(`<div class="row"><span>${diff >= 0 ? "✅ وكيلنا الذكي أفضل من النسخ العادي بـ" : "⚠️ النسخ العادي أفضل من وكيلنا بـ"}</span><b class="${cls(diff)}">${eur(Math.abs(diff))}</b></div>`);
+    lines.push(`<div class="row"><span>صفقات تجاهلها الفلتر</span><b>${f.skippedTrades} <span class="muted">(${f.skippedLosers} خاسرة · ${f.skippedWinners} رابحة)</span></b></div>`);
+    lines.push(`<div class="row"><span>${f.savedEur >= 0 ? "الفلتر وفّر علينا" : "الفلتر فوّت علينا"}</span><b class="${cls(f.savedEur)}">${eur(Math.abs(f.savedEur))}</b></div>`);
+  }
+  lines.push(`<div class="row"><span>مراجعة الذكاء الاصطناعي</span><b class="muted" style="font-size:13px">${c.aiModel ? `<bdi dir="ltr">${esc(c.aiModel)}</bdi>` : "غير مفعّلة (فحص الأمان والانتشار فقط)"}</b></div>`);
+  const enough = a.closed >= 30;
+  lines.push(`<p class="${enough && a.pnlEur > 0 ? "muted" : "warn"}">${enough
+    ? (a.pnlEur > 0 ? "عدد الصفقات كافٍ لبداية حكم. حتى لو النتيجة رابحة، الأداء السابق لا يضمن المستقبل، وابدأ بمبلغ صغير تقبل خسارته." : "وكيلنا خاسر في هذه الفترة. لا يُنصح بالتداول بأموال حقيقية الآن.")
+    : `الحكم يحتاج على الأقل 30 صفقة مغلقة لوكيلنا (الآن ${a.closed}). قبل ذلك النتيجة قد تكون حظاً.`}</p>`);
+  $("cmpVerdict").innerHTML = lines.join("");
+  const pw = Object.entries(t.perWallet).sort((x, y) => y[1].pnlEur - x[1].pnlEur);
+  $("cmpTraders").innerHTML = pw.length ? pw.map(([w, v]) => `<div class="row"><span><bdi>${esc(label(w))}</bdi> <span class="muted">· ${v.closed} صفقة · فوز ${pctTxt(v.winRate)}</span></span><b class="${cls(v.pnlEur)}">${eur(v.pnlEur)}</b></div>`).join("")
+    : `<div class="muted">لم يُغلق أي متداول صفقة منذ بداية المقارنة.</div>`;
+}
+
 async function renderTraders() {
   const [st, stats, act] = [S.state, await api("GET", "/api/traders"), await api("GET", "/api/activity")];
   const now = Date.now(), win = 24 * 3600_000;
@@ -282,7 +336,8 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
     if (!Object.keys(S.names).length) S.names = await api("GET", "/api/names");
     S.state = await api("GET", "/api/state");
     renderHome();
-    if (view === "home") await renderChecks();
+    if (view === "home") { await renderChecks(); renderPlainHome(await api("GET", "/api/compare")); }
+    if (view === "compare") await renderCompare();
     if (view === "traders") await renderTraders();
     if (view === "history") await renderHistory();
     if (view === "trade") await renderTrade();
@@ -294,6 +349,7 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
 // ---------- actions ----------
 async function act(f, ok) { try { await f(); if (ok) toast(ok); await refresh(); } catch (e) { toast(e.message); } }
 $("toggle").onclick = () => act(() => api("POST", S.state?.enabled ? "/api/stop" : "/api/start"));
+$("cmpReset").onclick = () => confirm("بدء المقارنة من الآن؟ الأرقام السابقة لن تُحسب في المقارنة (السجل نفسه يبقى).") && act(() => api("POST", "/api/compare/reset"), "بدأت مقارنة جديدة");
 $("closeAll").onclick = () => confirm("بيع كل الصفقات المفتوحة الآن؟") && act(() => api("POST", "/api/close-all"), "تم البيع");
 $("saveToken").onclick = () => { S.token = $("token").value.trim(); localStorage.setItem("token", S.token); S.names = {}; act(async () => {}, "تم الحفظ"); };
 $("saveRules").onclick = () => {

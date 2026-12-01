@@ -14,6 +14,7 @@ import { startApi } from "./server.ts";
 import { ActivityTracker } from "./activity.ts";
 import { LocalSamples, geckoCandles } from "./candles.ts";
 import { AiReviewer, screenToken } from "./checks.ts";
+import { summarize, filterEffect, traderSummary } from "./compare.ts";
 import type { Config } from "./types.ts";
 
 const env = process.env;
@@ -40,6 +41,9 @@ const candidates: string[] = rawCandidates.map((c) => {
 const solEur = env.FIXED_SOL_EUR ? new FixedPrice(Number(env.FIXED_SOL_EUR)) : new CoinGeckoPrice(); // fixed price: offline dev only
 const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
 const engine = new CopyEngine(cfg, exec, solEur);
+// "Plain copy" shadow: same rules, no AI filter, always paper trading. Only used for the compare page.
+const shadow = new CopyEngine(cfg, new SimExecutor(cfg), solEur);
+const engines = [engine, shadow];
 const stats = new StatsTracker();
 const ai = new AiReviewer();
 // Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
@@ -68,6 +72,14 @@ if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
 const save = () => writeFileSync(STATE, JSON.stringify(engine.toJSON()));
 engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slice(0, 200)); save(); };
 
+const SHADOW = `${DATA}/state-shadow.json`;
+if (existsSync(SHADOW)) { const { config: _c, ...j } = JSON.parse(readFileSync(SHADOW, "utf8")); shadow.restore(j); } // rules come from the main engine
+shadow.enabled = true;
+shadow.onEvent = () => writeFileSync(SHADOW, JSON.stringify(shadow.toJSON()));
+const COMPARE = `${DATA}/compare.json`;
+let compareSince = existsSync(COMPARE) ? JSON.parse(readFileSync(COMPARE, "utf8")).since : Date.now();
+writeFileSync(COMPARE, JSON.stringify({ since: compareSince }));
+
 watcher.onTrade = (t, sig) => {
   stats.record(t, sig);
   if (t.side === "buy") {
@@ -79,13 +91,14 @@ watcher.onTrade = (t, sig) => {
   activity.record(t.wallet, t.ts, sig);
   samples.add(t.mint, t.ts, t.priceSol);
   engine.onTraderTrade(t).catch((e) => console.error("[engine]", e));
+  shadow.onTraderTrade(t).catch((e) => console.error("[shadow]", e));
 };
 
 function rerank() {
   const top = rankTraders(stats.stats(), cfg.topN);
   // until we have enough history, fall back to the candidate order
   const ranking = top.length >= cfg.topN ? top : [...top, ...candidates.filter((c) => !top.includes(c))].slice(0, cfg.topN);
-  engine.setRanking(ranking);
+  engine.setRanking(ranking); shadow.setRanking(ranking);
   console.log("[rank]", ranking.join(", "));
 }
 
@@ -101,28 +114,34 @@ async function main() {
   rerank();
   await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
   setInterval(rerank, 60 * 60 * 1000);
-  setInterval(() => engine.checkIdle(Date.now()), 5 * 1000);
+  setInterval(() => engines.forEach((e) => e.checkIdle(Date.now())), 5 * 1000);
 
   // stop-loss / take-profit loop
   setInterval(async () => {
-    const mints = engine.openPositions.map((p) => p.mint);
+    const mints = [...new Set(engines.flatMap((e) => e.openPositions.map((p) => p.mint)))];
     if (!mints.length) return;
     try {
       const px = await tokenPricesSol(conn, mints);
-      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); await engine.onPrice(m, p, Date.now()); }
-      await engine.checkTimeouts(Date.now(), px);
+      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); for (const e of engines) await e.onPrice(m, p, Date.now()); }
+      for (const e of engines) await e.checkTimeouts(Date.now(), px);
     } catch (e) { console.error("[prices]", (e as Error).message); }
   }, 5000);
 
   // Exit detection: if the copied trader's balance of a token we hold drops to zero, they sold
   // (maybe through a route or wallet transfer we did not parse) -> we sell too.
   setInterval(async () => {
-    for (const p of engine.openPositions) {
+    const pairs = new Map<string, { trader: string; mint: string }>();
+    for (const e of engines) for (const p of e.openPositions) pairs.set(p.trader + "|" + p.mint, p);
+    for (const { trader, mint } of pairs.values()) {
       try {
-        const r = await conn.getParsedTokenAccountsByOwner(new PublicKey(p.trader), { mint: new PublicKey(p.mint) });
+        const r = await conn.getParsedTokenAccountsByOwner(new PublicKey(trader), { mint: new PublicKey(mint) });
         const bal = r.value.reduce((s, a) => s + ((a.account.data as any).parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
-        if (bal > 1) engine.markTraderHolding(p.mint);
-        else if (p.traderSeenHolding) await engine.traderExited(p.mint, Date.now()); // never seen holding: other wallet/route, rely on stop-loss + max hold
+        for (const e of engines) {
+          const p = e.openPositions.find((x) => x.mint === mint && x.trader === trader);
+          if (!p) continue;
+          if (bal > 1) e.markTraderHolding(mint);
+          else if (p.traderSeenHolding) await e.traderExited(mint, Date.now()); // never seen holding: other wallet/route, rely on stop-loss + max hold
+        }
       } catch (e) { console.error("[exit-check]", (e as Error).message); }
     }
   }, 20_000);
@@ -147,6 +166,19 @@ async function main() {
     },
     // Encrypted with BOT_WALLET_PASSPHRASE: save it as BOT_WALLET_ENCRYPTED so a redeploy never loses the wallet.
     "GET /api/wallet-backup": () => ({ BOT_WALLET_ENCRYPTED: exportBotWallet(bot, env.BOT_WALLET_PASSPHRASE!), saved: !!env.BOT_WALLET_ENCRYPTED }),
+    // Real traders vs plain copy (every buy) vs our AI agent, all from the same start time.
+    "GET /api/compare": () => {
+      const st = engine.state, plain = shadow.state;
+      return {
+        since: compareSince, mode: cfg.mode, entryEur: cfg.entryEur,
+        traders: traderSummary(stats.closedTrades, compareSince, cfg.entryEur),
+        plain: { ...summarize(shadow.history, plain.openPositions, compareSince), activeTrader: plain.activeTrader, paused: plain.paused },
+        ai: { ...summarize(engine.history, st.openPositions, compareSince), activeTrader: st.activeTrader, paused: st.paused, enabled: st.enabled },
+        filter: filterEffect(engine.history, st.openPositions.map((p) => p.mint), shadow.history, compareSince),
+        aiModel: ai.enabled && cfg.aiReview ? ai.label : null,
+      };
+    },
+    "POST /api/compare/reset": () => { compareSince = Date.now(); writeFileSync(COMPARE, JSON.stringify({ since: compareSince })); return { since: compareSince }; },
     "GET /api/history": () => engine.history.slice(-200).reverse(),
     "GET /api/events": () => engine.events.slice(-200).reverse(),
     "GET /api/traders": () => stats.stats().sort((a, b) => b.realizedPnlSol7d - a.realizedPnlSol7d),
