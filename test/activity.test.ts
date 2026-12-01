@@ -52,3 +52,16 @@ test("positions keep entry details for the chart", async () => {
   await e.onTraderTrade({ wallet: "A", mint: "m", side: "sell", priceSol: 2, ts: Date.now() });
   assert.ok(Math.abs(e.history[0].exitPriceSol! - 1.94) < 1e-9);
 });
+
+test("open positions show live profit/loss", async () => {
+  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
+  e.setRanking(["A", "B"]);
+  await e.onTraderTrade({ wallet: "A", mint: "m", side: "buy", priceSol: 1, ts: Date.now() });
+  assert.equal(e.state.openPositions[0].pnlEurNow, 0);
+  await e.onPrice("m", 1.2, Date.now());
+  const p = e.state.openPositions[0];
+  assert.ok(Math.abs(p.pnlPctNow! - 20) < 1e-9);
+  assert.ok(Math.abs(p.pnlEurNow! - 10) < 1e-9); // 50 EUR * 20%
+  assert.ok(Math.abs(e.state.openPnlEur - 10) < 1e-9);
+});

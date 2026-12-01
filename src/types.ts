@@ -44,6 +44,8 @@ export interface Position {
   traderPriceSol?: number;  // what the copied trader paid, to compare with our fill
   solEurAtEntry?: number;
   solUsdAtEntry?: number;
+  lastPriceSol?: number;    // latest seen price, for live profit/loss
+  lastPriceAt?: number;
 }
 
 export interface ClosedTrade extends Position {

@@ -61,9 +61,19 @@ function renderHome() {
   $("toggle").className = s.enabled ? "danger" : "primary";
   $("closeAll").classList.toggle("hidden", !s.openPositions.length);
   $("openTitle").textContent = `الصفقات المفتوحة (${s.openPositions.length} من ${s.config.maxOpenPositions})`;
-  $("open").innerHTML = s.openPositions.length ? s.openPositions.map((p) => `
-    <div class="row tap" data-open="${p.id}"><div><div class="mono">${esc(short(p.mint))}</div><div class="muted">نسخ من ${esc(label(p.trader))} · دخول ${hm(p.openedAt)}</div></div>
-    <span class="muted">${p.costEur.toFixed(0)} € · الشارت ←</span></div>`).join("")
+  $("openPnl").textContent = s.openPositions.length ? eur(s.openPnlEur || 0) : "—";
+  $("openPnl").className = s.openPositions.length ? cls(s.openPnlEur || 0) : "";
+  $("open").innerHTML = s.openPositions.length ? s.openPositions.map((p) => {
+    const usd = p.solUsdAtEntry || 0, has = p.pnlEurNow != null;
+    const pct = has ? `\u2066${p.pnlPctNow >= 0 ? "+" : ""}${p.pnlPctNow.toFixed(1)}%\u2069` : "";
+    return `<div class="tap" data-open="${p.id}" style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div class="row" style="border:0;padding:0"><b>${esc(short(p.mint))}</b>
+        <b class="${has ? cls(p.pnlEurNow) : "muted"}" style="font-size:18px">${has ? `${p.pnlEurNow >= 0 ? "▲" : "▼"} ${eur(p.pnlEurNow)}` : "—"}</b></div>
+      <div class="row" style="border:0;padding:2px 0"><span class="muted">نسخ من ${esc(label(p.trader))} · ${hm(p.openedAt)}</span>
+        <span class="${has ? cls(p.pnlEurNow) : "muted"}">${has ? (p.pnlEurNow >= 0 ? "ربح " : "خسارة ") + pct : "بانتظار السعر"}</span></div>
+      <div class="row" style="border:0;padding:0"><span class="muted">الدخول ${usd ? fmtP(p.entryPriceSol * usd) : p.entryPriceSol.toPrecision(3) + " SOL"} · الآن ${p.lastPriceSol ? (usd ? fmtP(p.lastPriceSol * usd) : p.lastPriceSol.toPrecision(3) + " SOL") : "—"}</span>
+        <span class="muted">${p.costEur.toFixed(0)} € · الشارت ←</span></div></div>`;
+  }).join("")
     : `<div class="muted">لا توجد صفقات مفتوحة</div>`;
   for (const r of $("open").querySelectorAll("[data-open]")) r.onclick = () => openTrade(s.openPositions.find((p) => p.id == r.dataset.open), "#home");
 }
@@ -109,7 +119,8 @@ async function renderHistory() {
 // ---------- trade detail + candle chart ----------
 // tiny prices like 0.00000521 are shown as $0.0₅521 (5 zeros), as on pump.fun / DEX charts
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
-const fmtP = (v) => {
+const fmtP = (v) => { const r = fmtRaw(v); return r === "—" ? r : `<bdi dir="ltr">${r}</bdi>`; };
+const fmtRaw = (v) => {
   if (v == null || !isFinite(v) || v <= 0) return "—";
   if (v >= 1) return `$${v.toFixed(2)}`;
   if (v >= 0.001) return `$${v.toPrecision(3)}`;
@@ -178,7 +189,7 @@ function candleSvg(cs, entry, exit) {
     return `<rect x="${cx - step / 2}" y="${T}" width="${step}" height="${H - T - B}" fill="${color}" opacity=".16"/>
       <line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${color}" stroke-dasharray="4 3" stroke-width="1"/>
       <rect x="${W - R + 2}" y="${yy - 8}" width="${R - 4}" height="16" rx="4" fill="${color}"/>
-      <text x="${W - R / 2}" y="${yy + 4}" font-size="9.5" text-anchor="middle" fill="#04130c" font-weight="700">${fmtP(m.p)}</text>
+      <text x="${W - R / 2}" y="${yy + 4}" font-size="9.5" text-anchor="middle" fill="#04130c" font-weight="700">${fmtRaw(m.p)}</text>
       <rect x="${cx - bw / 2 - 2}" y="${Math.min(y(c.h), y(c.l)) - 2}" width="${bw + 4}" height="${Math.abs(y(c.l) - y(c.h)) + 4}" fill="none" stroke="${color}" stroke-width="1.5" rx="2"/>
       <text x="${cx}" y="${ty}" font-size="11" text-anchor="middle" fill="${color}" font-weight="700">${text}</text>`;
   };
@@ -190,8 +201,8 @@ function candleSvg(cs, entry, exit) {
   const ticks = [0, Math.floor(cs.length / 2), cs.length - 1].map((i) =>
     `<text x="${x(i)}" y="${H - 6}" font-size="10" text-anchor="middle" fill="#8a93a6">${hm(cs[i].t)}</text>`).join("");
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="direction:ltr;display:block">
-    <text x="${W - 4}" y="${T + 4}" font-size="9" text-anchor="end" fill="#8a93a6">${fmtP(hi)}</text>
-    <text x="${W - 4}" y="${H - B}" font-size="9" text-anchor="end" fill="#8a93a6">${fmtP(lo)}</text>
+    <text x="${W - 4}" y="${T + 4}" font-size="9" text-anchor="end" fill="#8a93a6">${fmtRaw(hi)}</text>
+    <text x="${W - 4}" y="${H - B}" font-size="9" text-anchor="end" fill="#8a93a6">${fmtRaw(lo)}</text>
     ${body}${mark(entry, "#ffd84d", "▲ دخول", true)}${mark(exit, "#5aa9ff", "▼ خروج", false)}${ticks}</svg>`;
 }
 

@@ -55,13 +55,22 @@ export class CopyEngine {
       consecutiveLosses: this.consecutiveLosses,
       lastSeen: { ...this.lastSeen },
       followingSince: this.followingSince,
-      openPositions: this.openPositions,
+      openPositions: this.openPositions.map((p) => ({ ...p, ...this.unrealized(p) })),
+      openPnlEur: this.openPositions.reduce((s, p) => s + (this.unrealized(p).pnlEurNow ?? 0), 0),
       dayPnlEur: this.dayPnlEur,
       paused: this.paused,
       enabled: this.enabled,
       config: { ...this.cfg },
       totalPnlEur: this.history.reduce((s, t) => s + t.pnlEur, 0),
     };
+  }
+
+  /** Live profit/loss if we sold now (after the sell fee). Null until a price is seen. */
+  private unrealized(p: Position) {
+    if (!p.lastPriceSol) return { valueSolNow: null, pnlEurNow: null, pnlPctNow: null };
+    const valueSolNow = p.tokens * p.lastPriceSol * (1 - this.cfg.feePct);
+    const pnlSol = valueSolNow - p.costSol;
+    return { valueSolNow, pnlEurNow: pnlSol * (p.solEurAtEntry ?? p.costEur / p.costSol), pnlPctNow: (pnlSol / p.costSol) * 100 };
   }
 
   private emit(e: EngineEvent) {
@@ -107,6 +116,8 @@ export class CopyEngine {
   async onTraderTrade(t: TraderTrade): Promise<void> {
     this.rollDay(t.ts);
     this.lastSeen[t.wallet] = Math.max(this.lastSeen[t.wallet] ?? 0, t.ts);
+    const held = this.positions.get(t.mint);
+    if (held && t.ts >= (held.lastPriceAt ?? 0)) { held.lastPriceSol = t.priceSol; held.lastPriceAt = t.ts; }
     if (t.side === "buy") this.checkIdle(t.ts, t.wallet); // first buyer while hunting becomes the followed trader
     if (t.side === "buy") return this.handleBuy(t);
     return this.handleSell(t);
@@ -163,6 +174,7 @@ export class CopyEngine {
       id: this.nextId++, mint: t.mint, trader: t.wallet, tokens: fill.tokens,
       costSol: sol, costEur: this.cfg.entryEur, entryPriceSol: fill.priceSol, openedAt: t.ts,
       traderPriceSol: t.priceSol, solEurAtEntry: solEur, solUsdAtEntry: await this.prices.solUsd?.(),
+      lastPriceSol: fill.priceSol, lastPriceAt: t.ts,
     };
     this.positions.set(t.mint, p);
     this.emit({ type: "opened", position: p });
@@ -179,6 +191,7 @@ export class CopyEngine {
     this.rollDay(ts);
     const p = this.positions.get(mint);
     if (!p) return;
+    p.lastPriceSol = priceSol; p.lastPriceAt = ts;
     const change = priceSol / p.entryPriceSol - 1;
     if (change <= -this.cfg.stopLossPct) await this.close(p, priceSol, "stop_loss", ts);
     else if (this.cfg.takeProfitPct !== null && change >= this.cfg.takeProfitPct) await this.close(p, priceSol, "take_profit", ts);
