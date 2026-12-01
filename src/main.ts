@@ -74,7 +74,7 @@ engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slic
 
 const SHADOW = `${DATA}/state-shadow.json`;
 if (existsSync(SHADOW)) { const { config: _c, ...j } = JSON.parse(readFileSync(SHADOW, "utf8")); shadow.restore(j); } // rules come from the main engine
-shadow.enabled = true;
+shadow.enabled = true; shadow.useTradeLimit = false;
 shadow.onEvent = () => writeFileSync(SHADOW, JSON.stringify(shadow.toJSON()));
 const COMPARE = `${DATA}/compare.json`;
 let compareSince = existsSync(COMPARE) ? JSON.parse(readFileSync(COMPARE, "utf8")).since : Date.now();
@@ -186,10 +186,10 @@ async function main() {
       address: bot.publicKey.toBase58(), owner: owner?.toBase58() ?? null, mode: cfg.mode,
       balanceSol: (await conn.getBalance(bot.publicKey)) / LAMPORTS_PER_SOL, solEur: await solEur.solEur(), solUsd: await solEur.solUsd?.(),
     }),
-    "POST /api/start": () => { engine.enabled = true; save(); return engine.state; },
+    "POST /api/start": () => { engine.enabled = true; engine.tradesTaken = 0; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
     "POST /api/config": (b) => {
-      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes"] as const;
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes", "tradeLimit"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
       engine.updateConfig(patch); save(); return engine.state;

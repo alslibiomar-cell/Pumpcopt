@@ -22,6 +22,10 @@ export class CopyEngine {
   paused = false;
   /** When false, no new entries are opened; open positions still follow exits. */
   enabled = true;
+  /** Trades opened since the last start (for the trial trade limit). */
+  tradesTaken = 0;
+  /** The plain-copy shadow ignores the trial limit. */
+  useTradeLimit = true;
   onEvent?: (e: EngineEvent) => void;
   /** Optional pre-buy screen (the "AI trader"). */
   screen?: (t: TraderTrade) => Promise<CheckReport>;
@@ -64,6 +68,7 @@ export class CopyEngine {
       dayPnlEur: this.dayPnlEur,
       paused: this.paused,
       enabled: this.enabled,
+      tradesTaken: this.tradesTaken,
       config: { ...this.cfg },
       totalPnlEur: this.history.reduce((s, t) => s + t.pnlEur, 0),
     };
@@ -87,7 +92,7 @@ export class CopyEngine {
     return {
       ranking: this.ranking, idx: this.idx, consecutiveLosses: this.consecutiveLosses,
       positions: this.openPositions, nextId: this.nextId, dayKey: this.dayKey, dayPnlEur: this.dayPnlEur,
-      paused: this.paused, enabled: this.enabled, history: this.history, events: this.events,
+      paused: this.paused, enabled: this.enabled, tradesTaken: this.tradesTaken, history: this.history, events: this.events,
       lastSeen: this.lastSeen, followingSince: this.followingSince,
       config: { ...this.cfg }, checks: this.checks.slice(0, 50),
     };
@@ -97,7 +102,7 @@ export class CopyEngine {
     this.ranking = j.ranking; this.idx = j.idx; this.consecutiveLosses = j.consecutiveLosses;
     this.positions = new Map(j.positions.map((p) => [p.mint, p]));
     this.nextId = j.nextId; this.dayKey = j.dayKey; this.dayPnlEur = j.dayPnlEur;
-    this.paused = j.paused; this.enabled = j.enabled;
+    this.paused = j.paused; this.enabled = j.enabled; this.tradesTaken = j.tradesTaken ?? 0;
     this.lastSeen = j.lastSeen ?? {}; this.followingSince = j.followingSince ?? 0;
     if (j.checks) this.checks.push(...j.checks);
     if (j.config) this.updateConfig(j.config); // keeps rules edited in the app across restarts (never the mode)
@@ -163,6 +168,7 @@ export class CopyEngine {
     if (this.paused) return skip("paused: daily loss limit");
     if (this.positions.has(t.mint) || this.opening.has(t.mint)) return skip("already holding this token");
     if (this.positions.size + this.opening.size >= this.cfg.maxOpenPositions) return skip("max open positions");
+    if (this.useTradeLimit && this.cfg.tradeLimit > 0 && this.tradesTaken + this.opening.size >= this.cfg.tradeLimit) return skip("trade limit reached");
     this.opening.add(t.mint);
     try { await this.openPosition(t); } finally { this.opening.delete(t.mint); }
   }
@@ -193,6 +199,7 @@ export class CopyEngine {
       checks: report ? { safety: report.safety, buzz: report.buzz, why: report.why } : undefined,
     };
     this.positions.set(t.mint, p);
+    this.tradesTaken++;
     this.emit({ type: "opened", position: p });
   }
 

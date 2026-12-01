@@ -50,3 +50,17 @@ test("compare only counts trades since the start time", () => {
   const empty = summarize([], [], 0);
   assert.equal(empty.winRate, null); assert.equal(empty.avgEur, null);
 });
+
+test("trial: our agent takes 3 trades then stops new entries; the plain-copy shadow keeps going", async () => {
+  const c = { ...cfg, tradeLimit: 3, maxOpenPositions: 10 };
+  const ai = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
+  const plain = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
+  plain.useTradeLimit = false;
+  for (const e of [ai, plain]) e.setRanking(["A"]);
+  for (const m of ["t1", "t2", "t3", "t4", "t5"]) { const t = buy(m, 1); await ai.onTraderTrade(t); await plain.onTraderTrade(t); }
+  assert.equal(ai.openPositions.length, 3); assert.equal(ai.tradesTaken, 3);
+  assert.equal(plain.openPositions.length, 5);
+  assert.ok(ai.events.some((e) => e.type === "skipped" && e.reason === "trade limit reached"));
+  // sells still follow the trader after the limit
+  await ai.onTraderTrade(sell("t1", 2)); assert.equal(ai.openPositions.length, 2);
+});

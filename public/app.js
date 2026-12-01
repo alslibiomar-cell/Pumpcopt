@@ -52,7 +52,9 @@ function renderHome() {
   $("mode").className = `pill ${s.config.mode === "mainnet" ? "real" : "sim"}`;
   $("total").textContent = eur(s.totalPnlEur); $("total").className = `big ${cls(s.totalPnlEur)}`;
   $("day").textContent = eur(s.dayPnlEur); $("day").className = cls(s.dayPnlEur);
-  $("status").textContent = s.paused ? "متوقف اليوم (حد الخسارة)" : s.enabled ? "يعمل ✓" : "متوقف";
+  const lim = s.config.tradeLimit || 0, done = lim && s.tradesTaken >= lim;
+  $("status").textContent = s.paused ? "متوقف اليوم (حد الخسارة)" : !s.enabled ? "متوقف"
+    : done ? `انتهت التجربة: ${lim} من ${lim} صفقات ✓` : lim ? `يعمل ✓ · صفقة ${s.tradesTaken} من ${lim}` : "يعمل ✓";
   const hunting = s.config.idleSwitchSeconds > 0 && !s.openPositions.length &&
     Date.now() - (s.lastSeen?.[s.activeTrader] || 0) >= s.config.idleSwitchSeconds * 1000;
   $("active").textContent = hunting ? `${label(s.activeTrader)} (بحث عن متداول نشط…)` : label(s.activeTrader);
@@ -302,6 +304,7 @@ const RULES = [
   ["aiReview", "🤖 مراجعة الذكاء الاصطناعي قبل النسخ (1 = تشغيل)", 1, 0, 1, 1],
   ["stopLossPct", "وقف الخسارة (%)", 5, 5, 90, 100],
   ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
+  ["tradeLimit", "🤖 تجربة: عدد صفقات وكيلنا ثم يتوقف (0 = بلا حد)", 1, 0, 100, 1],
   ["maxHoldMinutes", "أقصى مدة للصفقة (دقيقة، 0 = بلا حد)", 5, 0, 1440, 1],
   ["dailyLossLimitEur", "حد الخسارة اليومي (€)", 25, 25, 1000, 1],
 ];

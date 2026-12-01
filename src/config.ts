@@ -6,6 +6,7 @@ export const defaultConfig: Config = {
   maxConsecutiveLosses: 2,
   idleSwitchSeconds: 20,
   maxHoldMinutes: 0,
+  tradeLimit: 3,
   minSafetyScore: 60,
   minBuzzScore: 15,
   aiReview: 1,
