@@ -174,6 +174,8 @@ export class CopyEngine {
     if (this.screen) {
       try { report = await this.screen(t); }
       catch (err) { return skip(`check failed: ${(err as Error).message}`); }
+      const prev = this.checks.findIndex((c) => c.mint === report!.mint);
+      if (prev >= 0) report = { ...report, seen: (this.checks[prev].seen ?? 1) + 1 }, this.checks.splice(prev, 1);
       this.checks.unshift(report);
       if (this.checks.length > 100) this.checks.length = 100;
       if (report.decision === "skip") return skip(`AI: ${report.why}`);

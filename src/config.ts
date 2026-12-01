@@ -7,7 +7,7 @@ export const defaultConfig: Config = {
   idleSwitchSeconds: 20,
   maxHoldMinutes: 0,
   minSafetyScore: 60,
-  minBuzzScore: 25,
+  minBuzzScore: 15,
   aiReview: 1,
   stopLossPct: 0.3,
   takeProfitPct: null,

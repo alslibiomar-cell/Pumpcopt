@@ -96,3 +96,37 @@ test("AI errors never block a copy on their own", async () => {
   assert.equal(r.decision, "copy");
   assert.equal(r.ai, null);
 });
+
+import { decodeMetaplex, buzzCheck } from "../src/checks.ts";
+import { CopyEngine } from "../src/engine.ts";
+import { SimExecutor, FixedPrice } from "../src/sim.ts";
+import { defaultConfig } from "../src/config.ts";
+
+const borshStr = (s: string) => { const b = Buffer.from(s); const n = Buffer.alloc(4); n.writeUInt32LE(b.length); return Buffer.concat([n, b]); };
+
+test("metadata: decodes name/symbol/uri and reads X/Telegram links from the URI", async () => {
+  const data = Buffer.concat([Buffer.alloc(65), borshStr("Moon Cat\0\0"), borshStr("MCAT"), borshStr("ipfs://Qm123")]);
+  assert.deepEqual(decodeMetaplex(new Uint8Array(data)), { name: "Moon Cat", symbol: "MCAT", uri: "ipfs://Qm123" });
+  let fetched = "";
+  globalThis.fetch = (async (url: string) => {
+    if (String(url).includes("ipfs.io")) { fetched = String(url); return { ok: true, status: 200, json: async () => ({ twitter: "https://x.com/mcat", telegram: "https://t.me/mcat" }) } as any; }
+    return { ok: false, status: 503 } as any; // pump.fun + DexScreener down
+  }) as any;
+  const conn = { getAccountInfo: async () => ({ data: new Uint8Array(data) }) } as any;
+  const b = await buzzCheck(MINT, { conn, smartBuyers: ["Gake"] });
+  globalThis.fetch = realFetch;
+  assert.equal(fetched, "https://ipfs.io/ipfs/Qm123");
+  assert.equal(b.info.symbol, "MCAT");
+  assert.equal(b.score, 25 + 15 + 20); // X + Telegram + one smart buyer
+});
+
+test("checks list shows each token once, with how many buys were screened", async () => {
+  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
+  e.setRanking(["A", "B"]);
+  e.screen = async (t) => ({ mint: t.mint, trader: t.wallet, at: 0, safety: 90, buzz: 0, safetyNotes: [], buzzNotes: [], info: {}, decision: "skip", why: "x" });
+  for (let i = 0; i < 7; i++) await e.onTraderTrade({ wallet: "A", mint: "same", side: "buy", priceSol: 1, ts: Date.now() });
+  await e.onTraderTrade({ wallet: "A", mint: "other", side: "buy", priceSol: 1, ts: Date.now() });
+  assert.equal(e.checks.length, 2);
+  assert.equal(e.checks[1].seen, 7);
+});

@@ -89,7 +89,7 @@ async function renderChecks() {
   $("aiStatus").textContent = r.aiAvailable ? `🤖 مراجعة الذكاء الاصطناعي مفعّلة: ${r.model}` : "مراجعة الذكاء الاصطناعي غير مفعّلة (تحتاج مفتاح Gemini المجاني أو Claude). فحص الأمان والانتشار يعمل.";
   $("checks").innerHTML = r.checks.length ? r.checks.slice(0, 10).map((c) => `
     <details style="padding:8px 0;border-bottom:1px solid var(--line)"><summary>
-      <div class="row" style="border:0;padding:0"><b>${c.decision === "copy" ? "✅" : "⛔"} <bdi dir="ltr">${esc(c.info?.symbol ? "$" + c.info.symbol : short(c.mint))}</bdi></b>
+      <div class="row" style="border:0;padding:0"><b>${c.decision === "copy" ? "✅" : "⛔"} <bdi dir="ltr">${esc(c.info?.symbol ? "$" + c.info.symbol : short(c.mint))}</bdi>${c.seen > 1 ? ` <span class="muted">×${c.seen}</span>` : ""}</b>
         <span>${badge("أمان", c.safety)} ${badge("انتشار", c.buzz)}</span></div>
       <div class="muted">${esc(label(c.trader))} · ${hm(c.at)} · ${esc(c.why)}</div></summary>
       <ul class="notes">${[...c.safetyNotes, ...c.buzzNotes].map((n) => `<li>${esc(n)}</li>`).join("")}${c.ai ? `<li>🤖 AI: ${c.ai.verdict === "copy" ? "انسخ" : "تجاهل"} · ${esc(c.ai.reason)}</li>` : ""}</ul>

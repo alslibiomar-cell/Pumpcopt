@@ -12,6 +12,7 @@ export interface CheckReport {
   safety: number | null; buzz: number | null;
   safetyNotes: string[]; buzzNotes: string[];
   ai?: { verdict: "copy" | "skip"; reason: string } | null;
+  seen?: number; // how many buys of this token were screened (shown once)
   decision: "copy" | "skip"; why: string;
   info: Record<string, unknown>;
 }
@@ -60,25 +61,72 @@ export async function safetyCheck(conn: Connection, mint: string) {
   return { score: Math.max(0, score), notes, info };
 }
 
-/** 2. Buzz right now, 0..100. Sources that fail are skipped, not counted against the token. */
-export async function buzzCheck(mint: string) {
+const METAPLEX = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
+const ipfs = (u: string) => u.startsWith("ipfs://") ? `https://ipfs.io/ipfs/${u.slice(7)}` : u;
+
+/** Decode name/symbol/uri from a Metaplex metadata account (borsh strings after key + 2 pubkeys). */
+export function decodeMetaplex(data: Uint8Array) {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let o = 1 + 32 + 32;
+  const str = () => { const n = v.getUint32(o, true); o += 4; const t = new TextDecoder().decode(data.subarray(o, o + n)); o += n; return t.replace(/\0+$/g, "").trim(); };
+  return { name: str(), symbol: str(), uri: str() };
+}
+
+/**
+ * The token's own metadata (what the creator filled in on pump.fun): name, symbol and the JSON at its URI,
+ * which holds the X / Telegram / website links. Read from the chain, so it works seconds after launch.
+ */
+export async function tokenMetadata(conn: Connection, mint: string) {
+  const pk = new PublicKey(mint);
+  let meta: { name: string; symbol: string; uri: string } | null = null;
+  const [pda] = PublicKey.findProgramAddressSync([Buffer.from("metadata"), METAPLEX.toBuffer(), pk.toBuffer()], METAPLEX);
+  const acc = await withTimeout(conn.getAccountInfo(pda), 2500, "metadata");
+  if (acc) meta = decodeMetaplex(acc.data);
+  else { // Token-2022 tokens keep metadata in the mint itself
+    const m: any = await withTimeout(conn.getParsedAccountInfo(pk), 2500, "mint");
+    const ext = (m?.value?.data?.parsed?.info?.extensions ?? []).find((e: any) => e.extension === "tokenMetadata")?.state;
+    if (ext) meta = { name: ext.name, symbol: ext.symbol, uri: ext.uri };
+  }
+  if (!meta) return null;
+  let json: any = {};
+  if (meta.uri) { try { json = await getJson(ipfs(meta.uri), 3000); } catch { /* links unknown */ } }
+  return { name: meta.name, symbol: meta.symbol, twitter: json.twitter, telegram: json.telegram, website: json.website, hasJson: !!meta.uri && Object.keys(json).length > 0 };
+}
+
+/**
+ * 2. Buzz right now, 0..100. Works for brand-new tokens: social links come from the token's own metadata,
+ * and other wallets on your list buying the same token ("smart money") count as a strong signal.
+ * Sources that fail are skipped, not counted against the token.
+ */
+export async function buzzCheck(mint: string, opts: { conn?: Connection; smartBuyers?: string[] } = {}) {
   const notes: string[] = []; const info: Record<string, unknown> = {};
   let score = 0, sources = 0;
-  const [pf, ds] = await Promise.allSettled([
+  const [pf, ds, md] = await Promise.allSettled([
     getJson(`https://frontend-api-v3.pump.fun/coins/${mint}`),
     getJson(`https://api.dexscreener.com/latest/dex/tokens/${mint}`),
+    opts.conn ? tokenMetadata(opts.conn, mint) : Promise.resolve(null),
   ]);
-  if (pf.status === "fulfilled" && pf.value) {
+  const c = pf.status === "fulfilled" && pf.value ? pf.value : null;
+  const m = md.status === "fulfilled" ? md.value : null;
+  if (c || m) {
     sources++;
-    const c = pf.value;
-    info.name = c.name; info.symbol = c.symbol; info.replies = c.reply_count; info.usdMarketCap = c.usd_market_cap;
-    info.createdAt = c.created_timestamp;
-    if (c.twitter) { score += 25; notes.push("✓ له حساب X (تويتر)"); }
-    if (c.telegram) { score += 15; notes.push("✓ له قناة تيليجرام"); }
-    if (c.website) { score += 10; notes.push("✓ له موقع"); }
-    if ((c.reply_count ?? 0) >= 20) { score += 10; notes.push(`✓ ${c.reply_count} تعليق على pump.fun`); }
-    else notes.push(`تعليقات قليلة على pump.fun (${c.reply_count ?? 0})`);
-    if (!c.twitter && !c.telegram && !c.website) notes.push("لا توجد أي روابط تواصل");
+    info.name = c?.name ?? m?.name; info.symbol = c?.symbol ?? m?.symbol;
+    const tw = c?.twitter || m?.twitter, tg = c?.telegram || m?.telegram, web = c?.website || m?.website;
+    if (tw) { score += 25; notes.push("✓ له حساب X (تويتر)"); }
+    if (tg) { score += 15; notes.push("✓ له قناة تيليجرام"); }
+    if (web) { score += 10; notes.push("✓ له موقع"); }
+    if (!tw && !tg && !web) notes.push(m && !m.hasJson && !c ? "تعذر قراءة روابط العملة" : "لا توجد أي روابط تواصل");
+    if (c) {
+      info.replies = c.reply_count; info.usdMarketCap = c.usd_market_cap; info.createdAt = c.created_timestamp;
+      if ((c.reply_count ?? 0) >= 20) { score += 10; notes.push(`✓ ${c.reply_count} تعليق على pump.fun`); }
+    }
+  }
+  const smart = opts.smartBuyers ?? [];
+  if (smart.length) {
+    sources++;
+    score += Math.min(40, 20 * smart.length);
+    notes.push(`✓ ${smart.length} من متداوليك الآخرين اشتروها أيضاً`);
+    info.smartBuyers = smart;
   }
   if (ds.status === "fulfilled" && ds.value) {
     sources++;
@@ -91,7 +139,7 @@ export async function buzzCheck(mint: string) {
       const b = p.txns?.m5?.buys ?? 0, s = p.txns?.m5?.sells ?? 0;
       if (b > s * 1.2 && b >= 10) { score += 10; notes.push(`✓ ضغط شراء آخر 5 دقائق (${b} شراء / ${s} بيع)`); }
       else notes.push(`آخر 5 دقائق: ${b} شراء / ${s} بيع`);
-    } else notes.push("غير موجود على DexScreener بعد");
+    } else notes.push("غير موجود على DexScreener بعد (طبيعي للعملات الجديدة)");
   }
   if (!sources) return { score: null as number | null, notes: ["تعذر الوصول لمصادر الانتشار"], info };
   return { score: Math.min(100, score), notes, info };
@@ -193,8 +241,8 @@ export class AiReviewer {
 export interface Gates { minSafetyScore: number; minBuzzScore: number; aiReview: number }
 
 /** Runs all checks and decides. Safety must be readable; buzz/AI failures never block on their own. */
-export async function screenToken(conn: Connection, ai: AiReviewer, mint: string, trader: string, g: Gates): Promise<CheckReport> {
-  const [s, b] = await Promise.allSettled([safetyCheck(conn, mint), buzzCheck(mint)]);
+export async function screenToken(conn: Connection, ai: AiReviewer, mint: string, trader: string, g: Gates, smartBuyers: string[] = []): Promise<CheckReport> {
+  const [s, b] = await Promise.allSettled([safetyCheck(conn, mint), buzzCheck(mint, { conn, smartBuyers })]);
   const safety = s.status === "fulfilled" ? s.value : null;
   const buzz = b.status === "fulfilled" ? b.value : { score: null, notes: ["تعذر فحص الانتشار"], info: {} };
   const r: CheckReport = {

@@ -42,7 +42,19 @@ const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new Si
 const engine = new CopyEngine(cfg, exec, solEur);
 const stats = new StatsTracker();
 const ai = new AiReviewer();
-engine.screen = (t) => screenToken(conn, ai, t.mint, t.wallet, cfg);
+// Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
+const recentBuys = new Map<string, Map<string, number>>();
+// One screen per token for 2 minutes: traders often buy the same token several times in a row.
+const screenCache = new Map<string, { at: number; r: Promise<import("./checks.ts").CheckReport> }>();
+engine.screen = (t) => {
+  const hit = screenCache.get(t.mint);
+  if (hit && Date.now() - hit.at < 120_000) return hit.r.then((r) => ({ ...r, trader: t.wallet }));
+  const smart = [...(recentBuys.get(t.mint) ?? new Map())].filter(([w, ts]) => w !== t.wallet && Date.now() - ts < 15 * 60_000).map(([w]) => names[w] ?? w);
+  const r = screenToken(conn, ai, t.mint, t.wallet, cfg, smart);
+  screenCache.set(t.mint, { at: Date.now(), r });
+  if (screenCache.size > 500) screenCache.delete(screenCache.keys().next().value!);
+  return r;
+};
 const watcher = new WalletWatcher(conn);
 
 const activity = new ActivityTracker();
@@ -58,6 +70,12 @@ engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slic
 
 watcher.onTrade = (t, sig) => {
   stats.record(t, sig);
+  if (t.side === "buy") {
+    const m = recentBuys.get(t.mint) ?? new Map<string, number>();
+    if (!m.has(t.wallet)) screenCache.delete(t.mint); // a new smart buyer changes the buzz score
+    m.set(t.wallet, Date.now()); recentBuys.set(t.mint, m);
+    if (recentBuys.size > 2000) recentBuys.delete(recentBuys.keys().next().value!);
+  }
   activity.record(t.wallet, t.ts, sig);
   samples.add(t.mint, t.ts, t.priceSol);
   engine.onTraderTrade(t).catch((e) => console.error("[engine]", e));
