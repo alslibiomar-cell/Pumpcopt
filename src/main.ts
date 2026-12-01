@@ -3,7 +3,7 @@ import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, se
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { CopyEngine } from "./engine.ts";
 import { defaultConfig, assertSafeMode } from "./config.ts";
-import { SimExecutor, CoinGeckoPrice } from "./sim.ts";
+import { SimExecutor, CoinGeckoPrice, FixedPrice } from "./sim.ts";
 import { PumpPortalExecutor } from "./live-executor.ts";
 import { WalletWatcher } from "./watcher.ts";
 import { StatsTracker } from "./stats.ts";
@@ -11,6 +11,8 @@ import { rankTraders } from "./ranking.ts";
 import { tokenPricesSol } from "./prices.ts";
 import { loadOrCreateBotWallet, exportBotWallet } from "./wallet.ts";
 import { startApi } from "./server.ts";
+import { ActivityTracker } from "./activity.ts";
+import { LocalSamples, geckoCandles } from "./candles.ts";
 import type { Config } from "./types.ts";
 
 const env = process.env;
@@ -34,11 +36,17 @@ const candidates: string[] = rawCandidates.map((c) => {
   if (typeof c !== "string" && c.name) names[w] = c.name;
   return w;
 });
-const solEur = new CoinGeckoPrice();
+const solEur = env.FIXED_SOL_EUR ? new FixedPrice(Number(env.FIXED_SOL_EUR)) : new CoinGeckoPrice(); // fixed price: offline dev only
 const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
 const engine = new CopyEngine(cfg, exec, solEur);
 const stats = new StatsTracker();
 const watcher = new WalletWatcher(conn);
+
+const activity = new ActivityTracker();
+const samples = new LocalSamples();
+const EXTRA = `${DATA}/activity.json`;
+if (existsSync(EXTRA)) { const j = JSON.parse(readFileSync(EXTRA, "utf8")); activity.restore(j.activity); samples.restore(j.samples); }
+setInterval(() => writeFileSync(EXTRA, JSON.stringify({ activity: activity.toJSON(), samples: samples.toJSON() })), 60_000);
 
 const STATE = `${DATA}/state-${cfg.mode}.json`;
 if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
@@ -47,6 +55,8 @@ engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slic
 
 watcher.onTrade = (t, sig) => {
   stats.record(t, sig);
+  activity.record(t.wallet, t.ts, sig);
+  samples.add(t.mint, t.ts, t.priceSol);
   engine.onTraderTrade(t).catch((e) => console.error("[engine]", e));
 };
 
@@ -63,7 +73,7 @@ async function main() {
   if (!candidates.length) console.warn("[boot] candidates.json is empty: add trader wallets to copy");
   if (env.SKIP_BACKFILL !== "1") {
     for (const w of candidates) {
-      try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) stats.record(t, sig); }
+      try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
       catch (e) { console.error("[backfill]", w, (e as Error).message); }
     }
   }
@@ -78,13 +88,27 @@ async function main() {
     if (!mints.length) return;
     try {
       const px = await tokenPricesSol(mints);
-      for (const [m, p] of Object.entries(px)) await engine.onPrice(m, p, Date.now());
+      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); await engine.onPrice(m, p, Date.now()); }
     } catch (e) { console.error("[prices]", (e as Error).message); }
   }, 5000);
 
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
     "GET /api/state": () => engine.state,
     "GET /api/names": () => names,
+    "GET /api/activity": () => activity.summary(candidates),
+    // Candles around a trade: GeckoTerminal first, our own price samples as fallback.
+    "GET /api/candles": async (q) => {
+      const mint = String(q.mint ?? ""); new PublicKey(mint);
+      const now = Date.now();
+      const from = Math.max(0, Number(q.from) || now - 3600_000), to = Math.min(now, Number(q.to) || now);
+      if (to - from > 24 * 3600_000) throw new Error("range too large");
+      try {
+        const c = await geckoCandles(mint, from, to);
+        if (c.length >= 3) return { source: "geckoterminal", candles: c };
+      } catch (e) { console.error("[candles]", (e as Error).message); }
+      const solUsd = (await solEur.solUsd?.().catch(() => null)) ?? 0;
+      return { source: "local", candles: solUsd ? samples.candles(mint, from, to, solUsd) : [] };
+    },
     // Encrypted with BOT_WALLET_PASSPHRASE: save it as BOT_WALLET_ENCRYPTED so a redeploy never loses the wallet.
     "GET /api/wallet-backup": () => ({ BOT_WALLET_ENCRYPTED: exportBotWallet(bot, env.BOT_WALLET_PASSPHRASE!), saved: !!env.BOT_WALLET_ENCRYPTED }),
     "GET /api/history": () => engine.history.slice(-200).reverse(),
@@ -92,7 +116,7 @@ async function main() {
     "GET /api/traders": () => stats.stats().sort((a, b) => b.realizedPnlSol7d - a.realizedPnlSol7d),
     "GET /api/wallet": async () => ({
       address: bot.publicKey.toBase58(), owner: owner?.toBase58() ?? null, mode: cfg.mode,
-      balanceSol: (await conn.getBalance(bot.publicKey)) / LAMPORTS_PER_SOL, solEur: await solEur.solEur(),
+      balanceSol: (await conn.getBalance(bot.publicKey)) / LAMPORTS_PER_SOL, solEur: await solEur.solEur(), solUsd: await solEur.solUsd?.(),
     }),
     "POST /api/start": () => { engine.enabled = true; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },

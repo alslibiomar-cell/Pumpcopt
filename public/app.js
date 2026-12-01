@@ -62,13 +62,33 @@ function renderHome() {
   $("closeAll").classList.toggle("hidden", !s.openPositions.length);
   $("openTitle").textContent = `الصفقات المفتوحة (${s.openPositions.length} من ${s.config.maxOpenPositions})`;
   $("open").innerHTML = s.openPositions.length ? s.openPositions.map((p) => `
-    <div class="row"><div><div class="mono">${esc(short(p.mint))}</div><div class="muted">نسخ من ${esc(label(p.trader))}</div></div>
-    <a class="muted" href="https://pump.fun/coin/${encodeURIComponent(p.mint)}" target="_blank">${p.costEur.toFixed(0)} € ↗</a></div>`).join("")
+    <div class="row tap" data-open="${p.id}"><div><div class="mono">${esc(short(p.mint))}</div><div class="muted">نسخ من ${esc(label(p.trader))} · دخول ${hm(p.openedAt)}</div></div>
+    <span class="muted">${p.costEur.toFixed(0)} € · الشارت ←</span></div>`).join("")
     : `<div class="muted">لا توجد صفقات مفتوحة</div>`;
+  for (const r of $("open").querySelectorAll("[data-open]")) r.onclick = () => openTrade(s.openPositions.find((p) => p.id == r.dataset.open), "#home");
 }
 
+const hm = (t) => new Date(t).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" });
+const dur = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} دقيقة` : `${Math.floor(m / 60)} س ${m % 60} د`; };
+
 async function renderTraders() {
-  const [st, stats] = [S.state, await api("GET", "/api/traders")];
+  const [st, stats, act] = [S.state, await api("GET", "/api/traders"), await api("GET", "/api/activity")];
+  const now = Date.now(), win = 24 * 3600_000;
+  $("activity").innerHTML = act.map((a) => {
+    const bars = a.sessions.map((s) => {
+      const right = ((s.start - (now - win)) / win) * 100, width = Math.max(0.4, ((s.end - s.start) / win) * 100);
+      return `<i style="right:${right.toFixed(2)}%;width:${width.toFixed(2)}%" title="${hm(s.start)}–${hm(s.end)}"></i>`;
+    }).join("");
+    const status = a.online ? `متصل منذ ${dur(now - a.onlineSince)} (منذ ${hm(a.onlineSince)})`
+      : a.offlineSince ? `غير متصل منذ ${dur(now - a.offlineSince)} (آخر صفقة ${hm(a.lastTrade)})` : "لم يتداول منذ بدء المراقبة";
+    const recent = a.sessions.slice(-3).reverse().map((s) => `${hm(s.start)}–${hm(s.end)} (${s.trades} صفقة)`).join(" · ");
+    return `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
+      <div><span class="dot ${a.online ? "on" : ""}"></span><b>${esc(label(a.wallet))}</b> <span class="muted">${status}</span></div>
+      <div class="timeline">${bars}</div>
+      <div class="axis"><span>قبل 24 ساعة</span><span>قبل 12 ساعة</span><span>الآن</span></div>
+      ${recent ? `<div class="muted">آخر الفترات: ${recent}</div>` : ""}
+    </div>`;
+  }).join("");
   $("ranking").innerHTML = st.ranking.map((w, i) => {
     const x = stats.find((t) => t.wallet === w);
     return `<div class="row"><div><b>${i + 1}. ${esc(label(w))}</b> ${w === st.activeTrader ? '<span class="star">★ الحالي</span>' : ""}
@@ -78,11 +98,101 @@ async function renderTraders() {
 }
 
 async function renderHistory() {
-  const h = await api("GET", "/api/history");
+  const h = (S.history = await api("GET", "/api/history"));
   $("history").innerHTML = h.length ? h.map((t) => `
-    <div class="row"><div><div class="mono">${esc(short(t.mint))}</div>
+    <div class="row tap" data-id="${t.id}"><div><div class="mono">${esc(short(t.mint))}</div>
     <div class="muted">${reasons[t.reason] || esc(t.reason)} · ${esc(label(t.trader))} · ${new Date(t.closedAt).toLocaleString("ar")}</div></div>
     <b class="${cls(t.pnlEur)}">${eur(t.pnlEur)}</b></div>`).join("") : `<div class="muted">لا توجد صفقات مغلقة بعد</div>`;
+  for (const r of $("history").querySelectorAll("[data-id]")) r.onclick = () => openTrade(h.find((t) => t.id == r.dataset.id), "#history");
+}
+
+// ---------- trade detail + candle chart ----------
+// tiny prices like 0.00000521 are shown as $0.0₅521 (5 zeros), as on pump.fun / DEX charts
+const SUB = "₀₁₂₃₄₅₆₇₈₉";
+const fmtP = (v) => {
+  if (v == null || !isFinite(v) || v <= 0) return "—";
+  if (v >= 1) return `$${v.toFixed(2)}`;
+  if (v >= 0.001) return `$${v.toPrecision(3)}`;
+  const zeros = Math.ceil(-Math.log10(v)) - 1;
+  const digits = String(Math.round(v * 10 ** (zeros + 3))).slice(0, 3);
+  return `$0.0${[...String(zeros)].map((d) => SUB[d]).join("")}${digits}`;
+};
+const fmtCap = (v) => (!v ? "—" : v >= 1e6 ? `$${(v / 1e6).toFixed(2)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}K` : `$${v.toFixed(0)}`);
+const SUPPLY = 1e9; // pump.fun tokens have a fixed 1B supply
+
+function openTrade(t, back) {
+  if (!t) return;
+  S.trade = t; $("tradeBack").href = back; location.hash = "#trade";
+}
+
+async function renderTrade() {
+  const t = S.trade; if (!t) { location.hash = "#history"; return; }
+  if (!t.solUsdAtEntry && !S.solUsd) S.solUsd = (await api("GET", "/api/wallet").catch(() => ({}))).solUsd;
+  const closed = t.closedAt != null;
+  const usdE = t.solUsdAtEntry || S.solUsd || 0, usdX = t.solUsdAtExit || usdE;
+  const entryUsd = t.entryPriceSol * usdE, traderUsd = t.traderPriceSol ? t.traderPriceSol * usdE : null;
+  const exitUsd = closed && t.exitPriceSol ? t.exitPriceSol * usdX : null;
+  $("tradeMint").textContent = short(t.mint);
+  $("tradeTitle").textContent = `${label(t.trader)} · ${closed ? "صفقة مغلقة" : "صفقة مفتوحة"}`;
+  const slip = t.traderPriceSol ? (t.entryPriceSol / t.traderPriceSol - 1) * 100 : null;
+  const rows = [
+    ["وقت الدخول", new Date(t.openedAt).toLocaleString("ar")],
+    ["سعر الدخول", `${fmtP(entryUsd)} · ${t.entryPriceSol.toPrecision(3)} SOL`],
+    ["القيمة السوقية عند الدخول", fmtCap(entryUsd * SUPPLY)],
+    ["سعر دخول المتداول", traderUsd ? `${fmtP(traderUsd)} (${slip >= 0 ? "+" : ""}${slip.toFixed(1)}% فرق)` : "—"],
+    ["المبلغ", `${t.costEur.toFixed(2)} € · ${t.costSol.toFixed(4)} SOL`],
+  ];
+  if (closed) rows.push(
+    ["وقت الخروج", `${new Date(t.closedAt).toLocaleString("ar")} (${reasons[t.reason] || t.reason})`],
+    ["سعر الخروج", fmtP(exitUsd)],
+    ["المدة", dur(t.closedAt - t.openedAt)],
+    ["الربح / الخسارة", `<b class="${cls(t.pnlEur)}">${eur(t.pnlEur)}</b>`],
+  );
+  rows.push(["الرابط", `<a class="back" href="https://pump.fun/coin/${encodeURIComponent(t.mint)}" target="_blank">pump.fun ↗</a>`]);
+  $("tradeRows").innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><span>${v}</span></div>`).join("");
+
+  const end = closed ? t.closedAt : Date.now();
+  const pad = Math.max(10 * 60_000, (end - t.openedAt) * 0.5);
+  const from = t.openedAt - pad, to = Math.min(Date.now(), end + pad);
+  try {
+    const r = await api("GET", `/api/candles?mint=${encodeURIComponent(t.mint)}&from=${Math.round(from)}&to=${Math.round(to)}`);
+    $("chart").innerHTML = r.candles.length ? candleSvg(r.candles, { t: t.openedAt, p: entryUsd }, closed ? { t: t.closedAt, p: exitUsd } : null)
+      : `<div class="muted">لا توجد بيانات شموع لهذه العملة بعد.</div>`;
+    $("chartSrc").textContent = r.candles.length ? `شموع دقيقة واحدة · المصدر: ${r.source === "geckoterminal" ? "GeckoTerminal" : "أسعار سجّلها الخادم"}` : "";
+  } catch (e) { $("chart").innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+}
+
+function candleSvg(cs, entry, exit) {
+  const W = 360, H = 230, L = 22, R = 58, T = 14, B = 24;
+  const pts = [entry.p, exit?.p].filter((v) => v > 0);
+  const lo = Math.min(...cs.map((c) => c.l), ...pts), hi = Math.max(...cs.map((c) => c.h), ...pts);
+  const span = hi - lo || hi * 0.01 || 1;
+  const y = (v) => T + (1 - (v - lo) / span) * (H - T - B);
+  const step = (W - L - R) / cs.length, bw = Math.max(1.5, step * 0.65);
+  const x = (i) => L + i * step + step / 2;
+  const idxOf = (ts) => { let k = 0; for (let i = 0; i < cs.length; i++) if (cs[i].t <= ts) k = i; return k; };
+  const mark = (m, color, text, below) => {
+    if (!m || !(m.p > 0)) return "";
+    const i = idxOf(m.t), cx = x(i), c = cs[i], yy = y(m.p);
+    const ty = below ? y(c.l) + 14 : y(c.h) - 6;
+    return `<rect x="${cx - step / 2}" y="${T}" width="${step}" height="${H - T - B}" fill="${color}" opacity=".16"/>
+      <line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${color}" stroke-dasharray="4 3" stroke-width="1"/>
+      <rect x="${W - R + 2}" y="${yy - 8}" width="${R - 4}" height="16" rx="4" fill="${color}"/>
+      <text x="${W - R / 2}" y="${yy + 4}" font-size="9.5" text-anchor="middle" fill="#04130c" font-weight="700">${fmtP(m.p)}</text>
+      <rect x="${cx - bw / 2 - 2}" y="${Math.min(y(c.h), y(c.l)) - 2}" width="${bw + 4}" height="${Math.abs(y(c.l) - y(c.h)) + 4}" fill="none" stroke="${color}" stroke-width="1.5" rx="2"/>
+      <text x="${cx}" y="${ty}" font-size="11" text-anchor="middle" fill="${color}" font-weight="700">${text}</text>`;
+  };
+  const body = cs.map((c, i) => {
+    const up = c.c >= c.o, col = up ? "#3ddc97" : "#ff5d6c", top = y(Math.max(c.o, c.c)), h = Math.max(1, Math.abs(y(c.o) - y(c.c)));
+    return `<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.h)}" y2="${y(c.l)}" stroke="${col}" stroke-width="1"/>
+      <rect x="${x(i) - bw / 2}" y="${top}" width="${bw}" height="${h}" fill="${col}"/>`;
+  }).join("");
+  const ticks = [0, Math.floor(cs.length / 2), cs.length - 1].map((i) =>
+    `<text x="${x(i)}" y="${H - 6}" font-size="10" text-anchor="middle" fill="#8a93a6">${hm(cs[i].t)}</text>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="direction:ltr;display:block">
+    <text x="${W - 4}" y="${T + 4}" font-size="9" text-anchor="end" fill="#8a93a6">${fmtP(hi)}</text>
+    <text x="${W - 4}" y="${H - B}" font-size="9" text-anchor="end" fill="#8a93a6">${fmtP(lo)}</text>
+    ${body}${mark(entry, "#ffd84d", "▲ دخول", true)}${mark(exit, "#5aa9ff", "▼ خروج", false)}${ticks}</svg>`;
 }
 
 async function renderWallet() {
@@ -143,6 +253,7 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
     renderHome();
     if (view === "traders") await renderTraders();
     if (view === "history") await renderHistory();
+    if (view === "trade") await renderTrade();
     if (view === "wallet") await renderWallet();
     if (view === "settings") { renderRules(); await renderBackup(); }
   } catch (e) { toast(e.message); }

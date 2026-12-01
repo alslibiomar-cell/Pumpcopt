@@ -162,6 +162,7 @@ export class CopyEngine {
     const p: Position = {
       id: this.nextId++, mint: t.mint, trader: t.wallet, tokens: fill.tokens,
       costSol: sol, costEur: this.cfg.entryEur, entryPriceSol: fill.priceSol, openedAt: t.ts,
+      traderPriceSol: t.priceSol, solEurAtEntry: solEur, solUsdAtEntry: await this.prices.solUsd?.(),
     };
     this.positions.set(t.mint, p);
     this.emit({ type: "opened", position: p });
@@ -201,7 +202,7 @@ export class CopyEngine {
     this.positions.delete(p.mint);
     const solEur = await this.prices.solEur();
     const pnlSol = fill.solOut - p.costSol;
-    const trade: ClosedTrade = { ...p, proceedsSol: fill.solOut, pnlSol, pnlEur: pnlSol * solEur, closedAt: ts, reason };
+    const trade: ClosedTrade = { ...p, proceedsSol: fill.solOut, exitPriceSol: fill.priceSol, solUsdAtExit: await this.prices.solUsd?.(), pnlSol, pnlEur: pnlSol * solEur, closedAt: ts, reason };
     this.history.push(trade);
     this.dayPnlEur += trade.pnlEur;
     this.emit({ type: "closed", trade });

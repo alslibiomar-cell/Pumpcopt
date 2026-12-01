@@ -41,10 +41,15 @@ export interface Position {
   costEur: number;
   entryPriceSol: number;
   openedAt: number;
+  traderPriceSol?: number;  // what the copied trader paid, to compare with our fill
+  solEurAtEntry?: number;
+  solUsdAtEntry?: number;
 }
 
 export interface ClosedTrade extends Position {
   proceedsSol: number;
+  exitPriceSol?: number;
+  solUsdAtExit?: number;
   pnlSol: number;
   pnlEur: number;
   closedAt: number;
@@ -65,4 +70,5 @@ export interface Executor {
 
 export interface PriceFeed {
   solEur(): Promise<number>;
+  solUsd?(): Promise<number>;
 }

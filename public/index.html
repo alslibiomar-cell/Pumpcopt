@@ -42,6 +42,14 @@
   .toast { position:fixed; top:calc(12px + env(safe-area-inset-top)); left:16px; right:16px; background:#232937; padding:12px 14px; border-radius:12px; z-index:9; }
   .warn { color:var(--orange); font-size:13px; }
   .star { color:#ffd84d; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#4a5163; margin-inline-end:6px; }
+  .dot.on { background:var(--green); box-shadow:0 0 8px var(--green); }
+  .timeline { position:relative; height:14px; background:#0b0d12; border:1px solid var(--line); border-radius:6px; margin:6px 0 2px; overflow:hidden; }
+  .timeline i { position:absolute; top:0; bottom:0; background:var(--green); opacity:.85; min-width:3px; border-radius:2px; }
+  .axis { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); }
+  .tap { cursor:pointer; }
+  .back { color:var(--green); text-decoration:none; font-size:16px; }
+  svg text { font-family:-apple-system, system-ui, sans-serif; }
 </style>
 </head>
 <body>
@@ -66,6 +74,15 @@
 <section id="v-traders" class="hidden">
   <header><h1>المتداولون</h1></header>
   <div class="card"><h2>الترتيب (يُعاد كل ساعة حسب ربح آخر 7 أيام)</h2><div id="ranking"></div></div>
+  <div class="card"><h2>النشاط خلال آخر 24 ساعة</h2><div id="activity"></div>
+    <p class="muted">"متصل" = تداول على pump.fun خلال آخر 15 دقيقة. الأخضر = فترات التداول.</p></div>
+</section>
+
+<section id="v-trade" class="hidden">
+  <header><a class="back" href="#history" id="tradeBack">→ رجوع</a><span id="tradeMint" class="mono muted"></span></header>
+  <div class="card"><h2 id="tradeTitle">الصفقة</h2><div id="chart"><div class="muted">جارٍ تحميل الشارت…</div></div>
+    <div id="chartSrc" class="muted" style="margin-top:4px"></div></div>
+  <div class="card"><h2>التفاصيل</h2><div id="tradeRows"></div></div>
 </section>
 
 <section id="v-history" class="hidden">

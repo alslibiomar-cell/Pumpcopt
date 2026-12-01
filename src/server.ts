@@ -41,7 +41,8 @@ export function startApi(port: number, token: string, routes: Routes, staticDir?
     if (!ok(req.headers.authorization)) return send(res, 401, { error: "unauthorized" });
     const h = routes[`${req.method} ${reqPath}`];
     if (!h) return send(res, 404, { error: "not found" });
-    try { send(res, 200, await h(await readBody(req))); }
+    const query = Object.fromEntries(new URL(req.url ?? "/", "http://x").searchParams);
+    try { send(res, 200, await h({ ...query, ...(await readBody(req)) })); }
     catch (e) { send(res, 400, { error: (e as Error).message }); }
   });
   server.listen(port, () => console.log(`[api] listening on :${port}`));
