@@ -5,7 +5,7 @@ export const defaultConfig: Config = {
   entryEur: 50,
   maxConsecutiveLosses: 2,
   idleSwitchSeconds: 20,
-  maxHoldMinutes: 60,
+  maxHoldMinutes: 0,
   minSafetyScore: 60,
   minBuzzScore: 25,
   aiReview: 1,

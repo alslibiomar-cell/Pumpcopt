@@ -48,7 +48,7 @@ test("stop-loss fires on prices from other traders' fills, not only the price fe
 });
 
 test("max hold time closes a position whose exit was missed", async () => {
-  const e = mk({ maxHoldMinutes: 60 });
+  const e = mk({ maxHoldMinutes: 60 }); // off by default; on here
   const t0 = Date.now();
   await e.onTraderTrade({ wallet: "A", mint: "m", side: "buy", priceSol: 1, ts: t0 });
   await e.checkTimeouts(t0 + 59 * MIN, { m: 0.9 });
