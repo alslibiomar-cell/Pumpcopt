@@ -5,7 +5,7 @@ import Anthropic from "@anthropic-ai/sdk";
  * "AI trader" checks run before copying a buy:
  *  1. safety  — is the token itself safe? (on-chain: authorities, holder concentration)
  *  2. buzz    — is it being promoted / talked about right now? (pump.fun page, DexScreener)
- *  3. review  — optional Claude verdict on all of the above (needs ANTHROPIC_API_KEY)
+ *  3. review  — optional AI verdict (Gemini free for testing, or Claude)
  */
 export interface CheckReport {
   mint: string; trader: string; at: number;
@@ -97,52 +97,96 @@ export async function buzzCheck(mint: string) {
   return { score: Math.min(100, score), notes, info };
 }
 
-/** 3. Optional Claude review. Returns null when no key, on timeout, or on error. */
-export class AiReviewer {
-  private client: Anthropic | null;
-  model: string;
-  constructor(apiKey = process.env.ANTHROPIC_API_KEY, model = process.env.AI_MODEL || "claude-opus-5-5") {
-    this.client = apiKey ? new Anthropic({ apiKey, maxRetries: 0, timeout: 8000 }) : null;
-    this.model = model;
-  }
-  get enabled() { return !!this.client; }
+const REVIEW_PROMPT =
+  "You screen pump.fun memecoin buys for a copy-trading bot that risks a fixed 50 EUR per trade. " +
+  "Given on-chain safety data and social/promotion signals, decide whether copying this buy is reasonable. " +
+  "Skip likely rugs, honeypots, heavy holder concentration, or tokens with no real promotion. " +
+  "Reply with a verdict and one short reason in Arabic (max 20 words).";
+type Verdict = { verdict: "copy" | "skip"; reason: string };
+const valid = (o: any): Verdict | null => (o && (o.verdict === "copy" || o.verdict === "skip") ? { verdict: o.verdict, reason: String(o.reason ?? "") } : null);
 
-  async review(data: object): Promise<{ verdict: "copy" | "skip"; reason: string } | null> {
-    if (!this.client) return null;
+/**
+ * 3. Optional AI review. Providers:
+ *  - "gemini": Google Gemini, free tier for testing (GEMINI_API_KEY)
+ *  - "claude": Anthropic Claude, paid (ANTHROPIC_API_KEY)
+ * Picked by AI_PROVIDER, else whichever key is set (Claude first). Returns null when off, on timeout or on error.
+ */
+export class AiReviewer {
+  private client: Anthropic | null = null;
+  private geminiKey = "";
+  provider: "claude" | "gemini" | "off" = "off";
+  model = "";
+  constructor(env: Record<string, string | undefined> = process.env) {
+    const want = env.AI_PROVIDER?.toLowerCase();
+    if ((want === "claude" || !want) && env.ANTHROPIC_API_KEY) {
+      this.provider = "claude";
+      this.model = env.AI_MODEL || "claude-opus-5-5";
+      this.client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0, timeout: 8000 });
+    } else if ((want === "gemini" || !want) && env.GEMINI_API_KEY) {
+      this.provider = "gemini";
+      this.model = env.GEMINI_MODEL || "gemini-flash-latest";
+      this.geminiKey = env.GEMINI_API_KEY;
+    }
+  }
+  get enabled() { return this.provider !== "off"; }
+  get label() { return this.provider === "off" ? "off" : `${this.provider === "claude" ? "Claude" : "Gemini (مجاني)"} · ${this.model}`; }
+
+  async review(data: object): Promise<Verdict | null> {
     try {
-      const res = await this.client.beta.messages.create({
-        model: this.model,
-        max_tokens: 1024,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        system:
-          "You screen pump.fun memecoin buys for a copy-trading bot that risks a fixed 50 EUR per trade. " +
-          "Given on-chain safety data and social/promotion signals, decide whether copying this buy is reasonable. " +
-          "Skip likely rugs, honeypots, heavy holder concentration, or tokens with no real promotion. " +
-          "Reply with a verdict and one short reason in Arabic (max 20 words).",
-        messages: [{ role: "user", content: JSON.stringify(data) }],
-        output_config: {
-          effort: "low",
-          format: {
-            type: "json_schema",
-            schema: {
-              type: "object",
-              properties: { verdict: { type: "string", enum: ["copy", "skip"] }, reason: { type: "string" } },
-              required: ["verdict", "reason"],
-              additionalProperties: false,
-            },
+      if (this.provider === "claude") return await this.claude(data);
+      if (this.provider === "gemini") return await this.gemini(data);
+    } catch (e) { console.error(`[ai:${this.provider}]`, (e as Error).message); }
+    return null;
+  }
+
+  private async claude(data: object): Promise<Verdict | null> {
+    const res = await this.client!.beta.messages.create({
+      model: this.model,
+      max_tokens: 1024,
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system: REVIEW_PROMPT,
+      messages: [{ role: "user", content: JSON.stringify(data) }],
+      output_config: {
+        effort: "low",
+        format: {
+          type: "json_schema",
+          schema: {
+            type: "object",
+            properties: { verdict: { type: "string", enum: ["copy", "skip"] }, reason: { type: "string" } },
+            required: ["verdict", "reason"],
+            additionalProperties: false,
           },
         },
-      });
-      if (res.stop_reason === "refusal") return null;
-      const text = res.content.find((b) => b.type === "text");
-      if (!text || text.type !== "text") return null;
-      const out = JSON.parse(text.text);
-      return out.verdict === "copy" || out.verdict === "skip" ? out : null;
-    } catch (e) {
-      console.error("[ai]", (e as Error).message);
-      return null;
-    }
+      },
+    });
+    if (res.stop_reason === "refusal") return null;
+    const text = res.content.find((b) => b.type === "text");
+    return text && text.type === "text" ? valid(JSON.parse(text.text)) : null;
+  }
+
+  private async gemini(data: object): Promise<Verdict | null> {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
+    const r = await withTimeout(fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": this.geminiKey },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: REVIEW_PROMPT }] },
+        contents: [{ role: "user", parts: [{ text: JSON.stringify(data) }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: "OBJECT",
+            properties: { verdict: { type: "STRING", enum: ["copy", "skip"] }, reason: { type: "STRING" } },
+            required: ["verdict", "reason"],
+          },
+        },
+      }),
+    }), 8000, "gemini");
+    if (!r.ok) throw new Error(`gemini ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j: any = await r.json();
+    const text = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
+    return text ? valid(JSON.parse(text)) : null;
   }
 }
 
@@ -170,8 +214,8 @@ export async function screenToken(conn: Connection, ai: AiReviewer, mint: string
   }
   if (g.aiReview && ai.enabled) {
     r.ai = await ai.review({ mint, safety: r.safety, buzz: r.buzz, safetyNotes: r.safetyNotes, buzzNotes: r.buzzNotes, info: r.info });
-    if (r.ai?.verdict === "skip") { r.decision = "skip"; r.why = `Claude: ${r.ai.reason}`; return r; }
+    if (r.ai?.verdict === "skip") { r.decision = "skip"; r.why = `AI: ${r.ai.reason}`; return r; }
   }
-  r.why = r.ai ? `Claude: ${r.ai.reason}` : "اجتاز الفحوصات";
+  r.why = r.ai ? `AI: ${r.ai.reason}` : "اجتاز الفحوصات";
   return r;
 }

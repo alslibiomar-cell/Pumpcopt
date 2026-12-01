@@ -23,7 +23,7 @@ function fakeFetch(pump: object | null, dex: object | null) {
   }) as any;
 }
 const gates = { minSafetyScore: 60, minBuzzScore: 25, aiReview: 0 };
-const noAi = new AiReviewer("");
+const noAi = new AiReviewer({});
 
 test("safety: ignores the bonding curve, flags a whale wallet", async () => {
   const r = await safetyCheck(fakeConn({ holders: [[pda, 800_000_000], [wallet(), 150_000_000], [wallet(), 10_000_000]] }), MINT);
@@ -61,4 +61,38 @@ test("screen: buzz sources down does not block on its own", async () => {
   globalThis.fetch = realFetch;
   assert.equal(r.buzz, null);
   assert.equal(r.decision, "copy");
+});
+
+test("AI provider: Gemini (free) when only its key is set, Claude wins when both are set", () => {
+  assert.equal(new AiReviewer({ GEMINI_API_KEY: "g" }).provider, "gemini");
+  assert.equal(new AiReviewer({ GEMINI_API_KEY: "g", ANTHROPIC_API_KEY: "a" }).provider, "claude");
+  assert.equal(new AiReviewer({ GEMINI_API_KEY: "g", ANTHROPIC_API_KEY: "a", AI_PROVIDER: "gemini" }).provider, "gemini");
+  assert.equal(new AiReviewer({}).enabled, false);
+});
+
+test("Gemini review: parses the JSON verdict and can veto a copy", async () => {
+  let sent: any;
+  globalThis.fetch = (async (url: string, init: any) => {
+    if (String(url).includes("generativelanguage")) {
+      sent = { url, headers: init.headers, body: JSON.parse(init.body) };
+      return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: '{"verdict":"skip","reason":"تركيز عالٍ"}' }] } }] }) } as any;
+    }
+    return { ok: true, status: 200, json: async () => (String(url).includes("pump.fun") ? { twitter: "x", telegram: "t", reply_count: 50 } : { pairs: [] }) } as any;
+  }) as any;
+  const ai = new AiReviewer({ GEMINI_API_KEY: "test-key" });
+  const r = await screenToken(fakeConn({ holders: [[wallet(), 10_000_000]] }), ai, MINT, "T", { ...gates, aiReview: 1 });
+  globalThis.fetch = realFetch;
+  assert.equal(sent.headers["x-goog-api-key"], "test-key");
+  assert.equal(sent.body.generationConfig.responseMimeType, "application/json");
+  assert.equal(r.decision, "skip");
+  assert.equal(r.why, "AI: تركيز عالٍ");
+});
+
+test("AI errors never block a copy on their own", async () => {
+  globalThis.fetch = (async (url: string) => (String(url).includes("generativelanguage")
+    ? { ok: false, status: 429, text: async () => "quota" } : { ok: true, status: 200, json: async () => ({ twitter: "x", telegram: "t" }) })) as any;
+  const r = await screenToken(fakeConn({ holders: [[wallet(), 10_000_000]] }), new AiReviewer({ GEMINI_API_KEY: "k" }), MINT, "T", { ...gates, aiReview: 1 });
+  globalThis.fetch = realFetch;
+  assert.equal(r.decision, "copy");
+  assert.equal(r.ai, null);
 });

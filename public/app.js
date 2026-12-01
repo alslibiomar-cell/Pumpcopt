@@ -86,13 +86,13 @@ const badge = (label, v) => v == null ? `<span class="badge">${label} —</span>
 
 async function renderChecks() {
   const r = await api("GET", "/api/checks");
-  $("aiStatus").textContent = r.aiAvailable ? `مراجعة Claude مفعّلة (${r.model})` : "مراجعة Claude غير مفعّلة (تحتاج مفتاح ANTHROPIC_API_KEY). فحص الأمان والانتشار يعمل.";
+  $("aiStatus").textContent = r.aiAvailable ? `🤖 مراجعة الذكاء الاصطناعي مفعّلة: ${r.model}` : "مراجعة الذكاء الاصطناعي غير مفعّلة (تحتاج مفتاح Gemini المجاني أو Claude). فحص الأمان والانتشار يعمل.";
   $("checks").innerHTML = r.checks.length ? r.checks.slice(0, 10).map((c) => `
     <details style="padding:8px 0;border-bottom:1px solid var(--line)"><summary>
       <div class="row" style="border:0;padding:0"><b>${c.decision === "copy" ? "✅" : "⛔"} <bdi dir="ltr">${esc(c.info?.symbol ? "$" + c.info.symbol : short(c.mint))}</bdi></b>
         <span>${badge("أمان", c.safety)} ${badge("انتشار", c.buzz)}</span></div>
       <div class="muted">${esc(label(c.trader))} · ${hm(c.at)} · ${esc(c.why)}</div></summary>
-      <ul class="notes">${[...c.safetyNotes, ...c.buzzNotes].map((n) => `<li>${esc(n)}</li>`).join("")}${c.ai ? `<li>🤖 Claude: ${c.ai.verdict === "copy" ? "انسخ" : "تجاهل"} · ${esc(c.ai.reason)}</li>` : ""}</ul>
+      <ul class="notes">${[...c.safetyNotes, ...c.buzzNotes].map((n) => `<li>${esc(n)}</li>`).join("")}${c.ai ? `<li>🤖 AI: ${c.ai.verdict === "copy" ? "انسخ" : "تجاهل"} · ${esc(c.ai.reason)}</li>` : ""}</ul>
     </details>`).join("") : `<div class="muted">لم يُفحص أي توكن بعد. الفحص يحدث عندما يشتري المتداول.</div>`;
 }
 
@@ -245,7 +245,7 @@ const RULES = [
   ["idleSwitchSeconds", "التنقل بين المتداولين كل (ثانية، 0 = إيقاف)", 5, 0, 600, 1],
   ["minSafetyScore", "🤖 أقل درجة أمان للعملة (0 = إيقاف)", 10, 0, 100, 1],
   ["minBuzzScore", "🤖 أقل درجة انتشار (0 = إيقاف)", 5, 0, 100, 1],
-  ["aiReview", "🤖 مراجعة Claude قبل النسخ (1 = تشغيل)", 1, 0, 1, 1],
+  ["aiReview", "🤖 مراجعة الذكاء الاصطناعي قبل النسخ (1 = تشغيل)", 1, 0, 1, 1],
   ["stopLossPct", "وقف الخسارة (%)", 5, 5, 90, 100],
   ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
   ["maxHoldMinutes", "أقصى مدة للصفقة (دقيقة، 0 = بلا حد)", 5, 0, 1440, 1],
