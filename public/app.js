@@ -103,14 +103,28 @@ const pctTxt = (v) => (v == null ? "—" : `\u2066${Math.round(v * 100)}%\u2069`
 const eurTxt = (v) => (v == null ? "—" : eur(v));
 const sinceTxt = (t) => new Date(t).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-function renderPlainHome(c) {
-  const p = c.plain;
-  $("plainTotal").textContent = eur(p.pnlEur); $("plainTotal").className = `big ${cls(p.pnlEur)}`;
-  $("plainRows").innerHTML = `
-    <div class="row"><span>صفقات مغلقة</span><b>${p.closed} · فوز ${pctTxt(p.winRate)}</b></div>
-    <div class="row"><span>مفتوحة الآن</span><b class="${p.open ? cls(p.openPnlEur) : ""}">${p.open ? `${p.open} · ${eur(p.openPnlEur)}` : "—"}</b></div>
-    <div class="row"><span>يتابع الآن</span><b>${esc(label(p.activeTrader))}</b></div>
-    <div class="row"><span>وكيلنا الذكي في نفس الفترة</span><b class="${cls(c.ai.pnlEur)}">${eur(c.ai.pnlEur)}</b></div>`;
+const feedStatus = {
+  copied: ["✅ نسخه وكيلنا", "b-good"], rejected: ["⛔ رفضه الفحص", "b-bad"],
+  seen: ["⏳ لم يُنسخ", "b-mid"], not_followed: ["— غير متابَع الآن", ""],
+};
+async function renderFeed() {
+  const f = await api("GET", "/api/feed");
+  if (!S.solUsd) S.solUsd = (await api("GET", "/api/wallet").catch(() => ({}))).solUsd;
+  $("feed").innerHTML = f.length ? f.map((x) => {
+    const [txt, c] = feedStatus[x.status] || ["", ""];
+    return `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
+      <div class="row" style="border:0;padding:0"><b><bdi dir="ltr">${esc(x.symbol ? "$" + x.symbol : short(x.mint))}</bdi>${x.n > 1 ? ` <span class="muted"><bdi dir="ltr">×${x.n}</bdi></span>` : ""}</b><span class="badge ${c}">${txt}</span></div>
+      <div class="row" style="border:0;padding:0"><span class="muted">اشترى <bdi>${esc(label(x.wallet))}</bdi> · ${hm(x.ts)}</span><span class="muted">${S.solUsd ? fmtP(x.priceSol * S.solUsd) : ""}</span></div>
+      ${x.why ? `<div class="muted" style="font-size:12px">${esc(x.why)}</div>` : ""}</div>`;
+  }).join("") : `<div class="muted">لم يشترِ أي متداول بعد منذ تشغيل الخادم.</div>`;
+}
+
+async function renderRecent() {
+  const h = (await api("GET", "/api/history")).slice(0, 5);
+  S.recent = h;
+  $("recent").innerHTML = h.length ? h.map((t) => `<div class="row tap" data-rid="${t.id}"><span><bdi dir="ltr">${esc(short(t.mint))}</bdi> <span class="muted">· ${esc(reasons[t.reason] || t.reason)} · ${hm(t.closedAt)}</span></span><b class="${cls(t.pnlEur)}">${eur(t.pnlEur)}</b></div>`).join("")
+    : `<div class="muted">لا توجد صفقات مغلقة بعد</div>`;
+  for (const r of $("recent").querySelectorAll("[data-rid]")) r.onclick = () => openTrade(S.recent.find((t) => t.id == r.dataset.rid), "#home");
 }
 
 async function renderCompare(c) {
@@ -340,7 +354,7 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
     if (!Object.keys(S.names).length) S.names = await api("GET", "/api/names");
     S.state = await api("GET", "/api/state");
     renderHome();
-    if (view === "home") { await renderChecks(); renderPlainHome(await api("GET", "/api/compare")); }
+    if (view === "home") await Promise.all([renderFeed(), renderRecent(), renderChecks()]);
     if (view === "compare") await renderCompare();
     if (view === "traders") await renderTraders();
     if (view === "history") await renderHistory();

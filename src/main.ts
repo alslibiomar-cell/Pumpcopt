@@ -48,6 +48,8 @@ const stats = new StatsTracker();
 const ai = new AiReviewer();
 // Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
 const recentBuys = new Map<string, Map<string, number>>();
+// Live feed of what the traders are buying (home screen).
+const feed: { wallet: string; mint: string; priceSol: number; ts: number; n: number }[] = [];
 // One screen per token for 2 minutes: traders often buy the same token several times in a row.
 const screenCache = new Map<string, { at: number; r: Promise<import("./checks.ts").CheckReport> }>();
 engine.screen = (t) => {
@@ -86,6 +88,9 @@ watcher.onTrade = (t, sig) => {
     const m = recentBuys.get(t.mint) ?? new Map<string, number>();
     if (!m.has(t.wallet)) screenCache.delete(t.mint); // a new smart buyer changes the buzz score
     m.set(t.wallet, Date.now()); recentBuys.set(t.mint, m);
+    const last = feed.find((f) => f.wallet === t.wallet && f.mint === t.mint && t.ts - f.ts < 10 * 60_000);
+    if (last) { last.n++; last.ts = Math.max(last.ts, t.ts); last.priceSol = t.priceSol; }
+    else { feed.push({ wallet: t.wallet, mint: t.mint, priceSol: t.priceSol, ts: t.ts, n: 1 }); if (feed.length > 100) feed.shift(); }
     if (recentBuys.size > 2000) recentBuys.delete(recentBuys.keys().next().value!);
   }
   activity.record(t.wallet, t.ts, sig);
@@ -179,6 +184,17 @@ async function main() {
       };
     },
     "POST /api/compare/reset": () => { compareSince = Date.now(); writeFileSync(COMPARE, JSON.stringify({ since: compareSince })); return { since: compareSince }; },
+    // Traders' latest buys, and what our agent did with each one.
+    "GET /api/feed": () => {
+      const st = engine.state;
+      return [...feed].sort((a, b) => b.ts - a.ts).slice(0, 20).map((f) => {
+        const chk = engine.checks.find((c) => c.mint === f.mint);
+        const copied = engine.openPositions.some((p) => p.mint === f.mint && p.trader === f.wallet)
+          || engine.history.some((h) => h.mint === f.mint && h.trader === f.wallet);
+        const status = copied ? "copied" : chk?.decision === "skip" ? "rejected" : f.wallet === st.activeTrader ? "seen" : "not_followed";
+        return { ...f, symbol: chk?.info?.symbol ?? null, status, why: status === "rejected" ? chk!.why : null };
+      });
+    },
     "GET /api/history": () => engine.history.slice(-200).reverse(),
     "GET /api/events": () => engine.events.slice(-200).reverse(),
     "GET /api/traders": () => stats.stats().sort((a, b) => b.realizedPnlSol7d - a.realizedPnlSol7d),

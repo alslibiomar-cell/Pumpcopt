@@ -68,25 +68,26 @@
 <section id="v-home">
   <header><h1>نسخ الصفقات</h1><span id="mode" class="pill sim">محاكاة</span></header>
   <div id="needSetup" class="card hidden">أضف رمز الدخول من تبويب <b>الإعدادات</b> أولاً.</div>
+  <div class="card" style="border-color:#5aa9ff55">
+    <h2>👥 ماذا اشترى المتداولون (مباشر)</h2>
+    <div id="feed"><div class="muted">جارٍ التحميل…</div></div>
+  </div>
   <div class="card" style="border-color:#3ddc9755">
-    <h2>🤖 وكيلنا الذكي (ينسخ فقط بعد الفحص)</h2>
-    <div id="total" class="big">—</div>
-    <div class="row"><span>اليوم</span><b id="day">—</b></div>
-    <div class="row"><span>الصفقات المفتوحة الآن</span><b id="openPnl">—</b></div>
-    <div class="row"><span>الحالة</span><b id="status">—</b></div>
-    <div class="row"><span>المتداول الحالي</span><b id="active">—</b></div>
-    <div class="row"><span>خسائر متتالية</span><b id="losses">—</b></div>
+    <h2>🤖 صفقات وكيلنا الذكي</h2>
+    <div class="row" style="border:0;padding:0"><div id="total" class="big">—</div><b id="status">—</b></div>
+    <h2 id="openTitle" style="margin-top:10px">الصفقات المفتوحة</h2><div id="open"></div>
+    <h2 style="margin-top:14px">آخر الصفقات المغلقة</h2><div id="recent"></div>
     <button id="toggle" class="primary">تشغيل البوت</button>
     <button id="closeAll" class="danger hidden">بيع كل الصفقات المفتوحة</button>
+    <details style="margin-top:8px"><summary class="muted">تفاصيل ▾</summary>
+      <div class="row"><span>اليوم</span><b id="day">—</b></div>
+      <div class="row"><span>الصفقات المفتوحة الآن</span><b id="openPnl">—</b></div>
+      <div class="row"><span>المتداول الحالي</span><b id="active">—</b></div>
+      <div class="row"><span>خسائر متتالية</span><b id="losses">—</b></div>
+    </details>
   </div>
-  <div class="card"><h2 id="openTitle">الصفقات المفتوحة</h2><div id="open"></div></div>
-  <div class="card" style="border-color:#5aa9ff55">
-    <h2>👥 نسخ المتداولين بدون فلتر (محاكاة للمقارنة)</h2>
-    <div id="plainTotal" class="big">—</div>
-    <div id="plainRows"></div>
-    <a href="#compare" class="back" style="display:block;margin-top:8px">المقارنة الكاملة ←</a>
-  </div>
-  <div class="card"><h2>🤖 المتداول الذكي: آخر الفحوصات</h2><div id="aiStatus" class="muted"></div><div id="checks"></div></div>
+  <div class="card"><details><summary><h2 style="margin:0">🔍 آخر فحوصات الوكيل ▾</h2></summary>
+    <div id="aiStatus" class="muted" style="margin-top:8px"></div><div id="checks"></div></details></div>
 </section>
 
 <section id="v-traders" class="hidden">
