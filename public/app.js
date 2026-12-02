@@ -55,9 +55,7 @@ function renderHome() {
   const lim = s.config.tradeLimit || 0, done = lim && s.tradesTaken >= lim;
   $("status").textContent = s.paused ? "متوقف اليوم (حد الخسارة)" : !s.enabled ? "متوقف"
     : done ? `انتهت التجربة: ${lim} من ${lim} صفقات ✓` : lim ? `يعمل ✓ · صفقة ${s.tradesTaken} من ${lim}` : "يعمل ✓";
-  const hunting = s.config.idleSwitchSeconds > 0 && !s.openPositions.length &&
-    Date.now() - (s.lastSeen?.[s.activeTrader] || 0) >= s.config.idleSwitchSeconds * 1000;
-  $("active").textContent = hunting ? `${label(s.activeTrader)} (بحث عن متداول نشط…)` : label(s.activeTrader);
+  $("active").textContent = s.watchingAll ? "👀 يراقب كل المتداولين، وينسخ أول من يشتري" : `🔒 مع ${label(s.activeTrader)}`;
   $("losses").textContent = `${s.consecutiveLosses} من ${s.config.maxConsecutiveLosses}`;
   $("toggle").textContent = s.enabled ? "إيقاف البوت" : "تشغيل البوت";
   $("toggle").className = s.enabled ? "danger" : "primary";
@@ -312,7 +310,7 @@ function updateFund() {
 const RULES = [
   ["entryEur", "مبلغ الدخول (€)", 10, 10, 500, 1],
   ["maxConsecutiveLosses", "تبديل المتداول بعد خسائر متتالية", 1, 1, 10, 1],
-  ["idleSwitchSeconds", "التنقل بين المتداولين كل (ثانية، 0 = إيقاف)", 5, 0, 600, 1],
+  ["idleSwitchSeconds", "البقاء مع المتداول بعد آخر صفقة له (ثانية، 0 = متداول واحد فقط)", 5, 0, 600, 1],
   ["minSafetyScore", "🤖 أقل درجة أمان للعملة (0 = إيقاف)", 10, 0, 100, 1],
   ["minBuzzScore", "🤖 أقل درجة انتشار (0 = إيقاف)", 5, 0, 100, 1],
   ["aiReview", "🤖 مراجعة الذكاء الاصطناعي قبل النسخ (1 = تشغيل)", 1, 0, 1, 1],

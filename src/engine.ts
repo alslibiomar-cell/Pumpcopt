@@ -19,6 +19,7 @@ export class CopyEngine {
   private dayPnlEur = 0;
   private lastSeen: Record<string, number> = {}; // wallet -> ms of last pump.fun trade
   private followingSince = 0;
+  private benched: Record<string, number> = {}; // wallet -> ms until it may be followed again
   paused = false;
   /** When false, no new entries are opened; open positions still follow exits. */
   enabled = true;
@@ -63,6 +64,7 @@ export class CopyEngine {
       consecutiveLosses: this.consecutiveLosses,
       lastSeen: { ...this.lastSeen },
       followingSince: this.followingSince,
+      watchingAll: this.watchingAll(Date.now()),
       openPositions: this.openPositions.map((p) => ({ ...p, ...this.unrealized(p) })),
       openPnlEur: this.openPositions.reduce((s, p) => s + (this.unrealized(p).pnlEurNow ?? 0), 0),
       dayPnlEur: this.dayPnlEur,
@@ -93,7 +95,7 @@ export class CopyEngine {
       ranking: this.ranking, idx: this.idx, consecutiveLosses: this.consecutiveLosses,
       positions: this.openPositions, nextId: this.nextId, dayKey: this.dayKey, dayPnlEur: this.dayPnlEur,
       paused: this.paused, enabled: this.enabled, tradesTaken: this.tradesTaken, history: this.history, events: this.events,
-      lastSeen: this.lastSeen, followingSince: this.followingSince,
+      lastSeen: this.lastSeen, followingSince: this.followingSince, benched: this.benched,
       config: { ...this.cfg }, checks: this.checks.slice(0, 50),
     };
   }
@@ -103,7 +105,7 @@ export class CopyEngine {
     this.positions = new Map(j.positions.map((p) => [p.mint, p]));
     this.nextId = j.nextId; this.dayKey = j.dayKey; this.dayPnlEur = j.dayPnlEur;
     this.paused = j.paused; this.enabled = j.enabled; this.tradesTaken = j.tradesTaken ?? 0;
-    this.lastSeen = j.lastSeen ?? {}; this.followingSince = j.followingSince ?? 0;
+    this.lastSeen = j.lastSeen ?? {}; this.followingSince = j.followingSince ?? 0; this.benched = j.benched ?? {};
     if (j.checks) this.checks.push(...j.checks);
     if (j.config) this.updateConfig(j.config); // keeps rules edited in the app across restarts (never the mode)
     this.history.push(...j.history); this.events.push(...j.events);
@@ -136,26 +138,29 @@ export class CopyEngine {
   private silentFor(w: string, now: number) { return now - (this.lastSeen[w] ?? 0); }
   private holdsPosition(w: string) { return this.openPositions.some((p) => p.trader === w); }
 
-  /**
-   * "Hunting" mode: while the followed trader is quiet (no trade for idleSwitchSeconds) and we
-   * hold none of their positions, rotate to the next trader every idleSwitchSeconds; the first
-   * listed trader who buys becomes the followed trader and that buy is copied.
-   */
-  checkIdle(now: number, buyer?: string) {
+  /** True while we watch every trader at once, waiting for the first one to buy. */
+  watchingAll(now: number) {
     const limit = (this.cfg.idleSwitchSeconds ?? 0) * 1000;
     const current = this.activeTrader;
-    if (!limit || !current || this.ranking.length < 2) return;
-    if (this.holdsPosition(current) || this.silentFor(current, now) < limit) return; // locked on current
-    if (buyer && buyer !== current && this.ranking.includes(buyer)) {
+    return !!limit && !!current && this.ranking.length > 1 && !this.holdsPosition(current) && this.silentFor(current, now) >= limit;
+  }
+
+  /**
+   * "Watch everyone" mode: every listed wallet is watched at the same time. While the followed
+   * trader is quiet (no trade for idleSwitchSeconds) and we hold none of their positions, the
+   * first listed trader who buys becomes the followed trader and that buy is copied at once.
+   * We then stay locked on them while we hold their trade (and idleSwitchSeconds after their last trade).
+   * A trader dropped after too many losses in a row is skipped for an hour.
+   */
+  checkIdle(now: number, buyer?: string) {
+    const current = this.activeTrader;
+    if (!this.watchingAll(now)) return; // locked on current
+    if (buyer && buyer !== current && this.ranking.includes(buyer) && !((this.benched[buyer] ?? 0) > now)) {
       this.idx = this.ranking.indexOf(buyer);
       this.consecutiveLosses = 0;
       this.followingSince = now;
       this.emit({ type: "switched_trader", from: current, to: buyer, reason: "first to trade" });
       return;
-    }
-    if (!buyer && now - this.followingSince >= limit) {
-      this.idx = (this.idx + 1) % this.ranking.length; // quiet rotation, not logged
-      this.followingSince = now;
     }
   }
 
@@ -275,6 +280,7 @@ export class CopyEngine {
   private switchTrader(reason: string, ts: number) {
     if (this.ranking.length < 2) return;
     const from = this.activeTrader!;
+    this.benched[from] = ts + 3600_000;
     this.idx = (this.idx + 1) % this.ranking.length;
     this.consecutiveLosses = 0;
     this.followingSince = ts;

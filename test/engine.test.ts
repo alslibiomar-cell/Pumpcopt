@@ -123,11 +123,22 @@ test("locked on a trader while we hold their position", async () => {
   assert.ok(e.openPositions.some((p) => p.mint === "d3"));
 });
 
-test("rotates every 20 seconds while nobody trades", () => {
+test("no blind rotation: while nobody trades we keep watching everyone", () => {
   const e = mk({ idleSwitchSeconds: 20 });
-  const seen: string[] = [];
-  for (let i = 0; i <= 5; i++) { e.checkIdle(T0 + i * 20 * SEC); seen.push(e.activeTrader!); }
-  assert.deepEqual(seen, ["B", "C", "D", "E", "A", "B"]);
+  for (let i = 0; i <= 5; i++) e.checkIdle(T0 + i * 20 * SEC);
+  assert.equal(e.activeTrader, "A");
+  assert.equal(e.watchingAll(T0 + 100 * SEC), true);
+});
+
+test("a trader dropped for 2 losses is not picked up again as first buyer for an hour", async () => {
+  const e = mk({ idleSwitchSeconds: 20 });
+  await e.onTraderTrade({ ...ev("C", "c1", "buy", T0), priceSol: 1 }); await e.onTraderTrade({ ...ev("C", "c1", "sell", T0 + SEC), priceSol: 0.5 });
+  await e.onTraderTrade({ ...ev("C", "c2", "buy", T0 + 2 * SEC), priceSol: 1 }); await e.onTraderTrade({ ...ev("C", "c2", "sell", T0 + 3 * SEC), priceSol: 0.5 });
+  assert.equal(e.activeTrader, "D"); // switched after 2 losses
+  await e.onTraderTrade(ev("C", "c3", "buy", T0 + 60 * SEC)); // C first again: ignored
+  assert.notEqual(e.activeTrader, "C");
+  await e.onTraderTrade(ev("B", "b1", "buy", T0 + 61 * SEC));
+  assert.equal(e.activeTrader, "B");
 });
 
 test("hunting can be turned off with 0", async () => {
