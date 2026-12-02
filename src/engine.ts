@@ -216,8 +216,8 @@ export class CopyEngine {
     if (!p) return;
     p.lastPriceSol = priceSol; p.lastPriceAt = ts;
     const change = priceSol / p.entryPriceSol - 1;
-    if (change <= -this.cfg.stopLossPct) await this.close(p, priceSol, "stop_loss", ts);
-    else if (this.cfg.takeProfitPct !== null && change >= this.cfg.takeProfitPct) await this.close(p, priceSol, "take_profit", ts);
+    if (this.cfg.stopLossPct > 0 && change <= -this.cfg.stopLossPct) await this.close(p, priceSol, "stop_loss", ts);
+    else if (this.cfg.takeProfitPct && change >= this.cfg.takeProfitPct) await this.close(p, priceSol, "take_profit", ts);
   }
 
   /** Periodic safety net: max holding time. */

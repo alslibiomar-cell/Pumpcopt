@@ -64,3 +64,14 @@ test("trial: our agent takes 3 trades then stops new entries; the plain-copy sha
   // sells still follow the trader after the limit
   await ai.onTraderTrade(sell("t1", 2)); assert.equal(ai.openPositions.length, 2);
 });
+
+test("take-profit at +15% sells; stop-loss 0 means off", async () => {
+  const c = { ...cfg, tradeLimit: 0, takeProfitPct: 0.15, stopLossPct: 0 };
+  const e = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
+  e.setRanking(["A"]);
+  await e.onTraderTrade(buy("tp", 1)); await e.onTraderTrade(buy("sl", 1));
+  await e.onPrice("sl", 0.1, ts++); assert.equal(e.openPositions.length, 2); // −90 %, stop-loss off
+  await e.onPrice("tp", 1.1, ts++); assert.equal(e.openPositions.length, 2);
+  await e.onPrice("tp", 1.16, ts++); assert.equal(e.openPositions.length, 1);
+  assert.equal(e.history[0].reason, "take_profit");
+});

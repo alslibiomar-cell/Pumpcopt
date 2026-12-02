@@ -192,6 +192,7 @@ async function main() {
       const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes", "tradeLimit"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
+      if (patch.takeProfitPct === 0) patch.takeProfitPct = null; // 0 in the app = off
       engine.updateConfig(patch); save(); return engine.state;
     },
     "POST /api/close-all": async () => {
