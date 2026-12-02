@@ -44,6 +44,7 @@ const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new Si
 // Our agent trades on its own; the listed traders are only watched (for the comparison and as a "smart money" signal).
 const engine = new AgentEngine(cfg, exec, solEur);
 let ranking: string[] = [];
+let watchingLive = false; // true once every listed wallet has a live subscription
 const lastSeen: Record<string, number> = {};
 const scanner = new NewTokenScanner();
 const stats = new StatsTracker();
@@ -131,7 +132,7 @@ async function main() {
   }, 5000);
 
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
-    "GET /api/state": () => ({ ...engine.state, ranking, lastSeen, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
+    "GET /api/state": () => ({ ...engine.state, ranking, lastSeen, watching: watchingLive, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
     "GET /api/names": () => names,
     "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.label, aiError: ai.lastError, checks: engine.checks.slice(0, 50) }),
     "GET /api/activity": () => activity.summary(candidates),
@@ -213,6 +214,7 @@ async function main() {
     }
     rerank();
     await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
+    watchingLive = true;
   })().catch((e) => console.error("[boot]", e));
 }
 

@@ -165,6 +165,17 @@ async function renderCompare(c) {
 async function renderTraders() {
   const [st, stats, act] = [S.state, await api("GET", "/api/traders"), await api("GET", "/api/activity")];
   const now = Date.now(), win = 24 * 3600_000;
+  const watching = !!st.watching;
+  $("watchPill").textContent = watching ? "👀 يراقب الكل" : "⏳ يجهّز المراقبة";
+  $("traderList").innerHTML = act.map((a) => {
+    const status = a.online ? `<span class="pos">متصل الآن</span>` : `<span class="muted">غير متصل${a.lastTrade ? ` · ${ago(a.lastTrade)}` : ""}</span>`;
+    return `<div class="row" style="padding:10px 0">
+      <div><div><span class="dot ${a.online ? "on" : ""}"></span><b>${esc(label(a.wallet))}</b></div>
+        <div class="mono muted tap" data-copy="${esc(a.wallet)}" style="font-size:13px">${esc(a.wallet.slice(0, 6))}…${esc(a.wallet.slice(-6))} ⧉</div>
+        <div style="font-size:13px">${status}</div></div>
+      <span class="badge ${watching ? "b-good" : "b-mid"}">${watching ? "👀 تحت المراقبة" : "⏳ قريباً"}</span></div>`;
+  }).join("");
+  for (const el of $("traderList").querySelectorAll("[data-copy]")) el.onclick = () => navigator.clipboard.writeText(el.dataset.copy).then(() => toast("تم نسخ العنوان"), () => toast(el.dataset.copy));
   $("activity").innerHTML = act.map((a) => {
     const bars = a.sessions.map((s) => {
       const right = ((s.start - (now - win)) / win) * 100, width = Math.max(0.4, ((s.end - s.start) / win) * 100);

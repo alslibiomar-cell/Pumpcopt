@@ -122,12 +122,14 @@
 </section>
 
 <section id="v-traders" class="hidden">
-  <header><h1>المتداولون</h1></header>
-  <div class="card"><h2>الترتيب (يُعاد كل ساعة حسب ربح آخر 7 أيام)</h2><div id="ranking"></div></div>
-  <div class="card"><h2>النشاط خلال آخر 24 ساعة</h2><div id="activity"></div>
-    <p class="muted">"متصل" = تداول على pump.fun خلال آخر 15 دقيقة. الأخضر = فترات التداول.</p></div>
-  <div class="card"><details><summary><h2 style="margin:0">🔍 آخر فحوصات Claude Smart Trader ▾</h2></summary>
-    <div id="aiStatus" class="muted" style="margin-top:8px"></div><div id="checks"></div></details></div>
+  <header><h1>المتداولون</h1><span id="watchPill" class="pill sim">👀</span></header>
+  <div class="card"><div id="traderList"></div>
+    <p class="muted" style="margin:8px 0 0">🟢 متصل = تداول على pump.fun خلال آخر 15 دقيقة. اضغط على العنوان لنسخه.</p></div>
+  <div class="card"><details><summary><h2 style="margin:0">تفاصيل أكثر ▾</h2></summary>
+    <h2 style="margin-top:10px">الترتيب (ربح آخر 7 أيام)</h2><div id="ranking"></div>
+    <h2 style="margin-top:10px">النشاط خلال آخر 24 ساعة</h2><div id="activity"></div>
+    <h2 style="margin-top:10px">🔍 آخر فحوصات Claude Smart Trader</h2>
+    <div id="aiStatus" class="muted"></div><div id="checks"></div></details></div>
 </section>
 
 <section id="v-trade" class="hidden">
