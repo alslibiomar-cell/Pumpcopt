@@ -88,12 +88,13 @@ test("Gemini review: parses the JSON verdict and can veto a copy", async () => {
   assert.equal(r.why, "AI: تركيز عالٍ");
 });
 
-test("AI errors never block a copy on their own", async () => {
+test("AI review on but AI unavailable: the agent does not buy blind", async () => {
   globalThis.fetch = (async (url: string) => (String(url).includes("generativelanguage")
     ? { ok: false, status: 429, text: async () => "quota" } : { ok: true, status: 200, json: async () => ({ twitter: "x", telegram: "t" }) })) as any;
   const r = await screenToken(fakeConn({ holders: [[wallet(), 10_000_000]] }), new AiReviewer({ GEMINI_API_KEY: "k" }), MINT, "T", { ...gates, aiReview: 1 });
   globalThis.fetch = realFetch;
-  assert.equal(r.decision, "copy");
+  assert.equal(r.decision, "skip");
+  assert.match(r.why, /الذكاء الاصطناعي غير متاح/);
   assert.equal(r.ai, null);
 });
 
@@ -147,4 +148,20 @@ test("AI quota (429): one clear log line, AI pauses, calls are capped per minute
   let n = 0;
   globalThis.fetch = (async () => { n++; return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"verdict":"copy","reason":"ok"}' }] } }] })); }) as any;
   try { for (let i = 0; i < 4; i++) await b.review({}); assert.equal(n, 2); } finally { globalThis.fetch = orig; }
+});
+
+test("Gemini overloaded (503): falls back to the lighter model once", async () => {
+  const ai = new AiReviewer({ GEMINI_API_KEY: "k" } as any);
+  const urls: string[] = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (u: string) => {
+    urls.push(u);
+    if (urls.length === 1) return new Response(JSON.stringify({ error: { code: 503, status: "UNAVAILABLE", message: "high demand" } }), { status: 503 });
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"verdict":"skip","reason":"no socials"}' }] } }] }));
+  }) as any;
+  try {
+    const v = await ai.review({});
+    assert.equal(v?.verdict, "skip");
+    assert.match(urls[1], /gemini-flash-lite-latest/);
+  } finally { globalThis.fetch = orig; }
 });

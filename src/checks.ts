@@ -232,8 +232,20 @@ export class AiReviewer {
     return text && text.type === "text" ? valid(JSON.parse(text.text)) : null;
   }
 
+  /** Lighter model tried when the main one is overloaded (503). */
+  fallbackModel = process.env.GEMINI_FALLBACK_MODEL || "gemini-flash-lite-latest";
+
   private async gemini(data: object): Promise<Verdict | null> {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
+    try { return await this.geminiCall(this.model, data); }
+    catch (e) {
+      if (!/gemini (500|503)\b/.test((e as Error).message) || this.fallbackModel === this.model) throw e;
+      await new Promise((res) => setTimeout(res, 1500)); // overloaded: short pause, then the lighter model
+      return await this.geminiCall(this.fallbackModel, data);
+    }
+  }
+
+  private async geminiCall(model: string, data: object): Promise<Verdict | null> {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const r = await withTimeout(fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": this.geminiKey },
@@ -288,6 +300,7 @@ export async function screenToken(conn: Connection, ai: AiReviewer, mint: string
     r.ai = await ai.review({ mint, safety: r.safety, buzz: r.buzz, safetyNotes: r.safetyNotes, buzzNotes: r.buzzNotes, info: r.info });
     if (r.ai?.verdict === "skip") { r.decision = "skip"; r.why = `AI: ${r.ai.reason}`; return r; }
   }
-  r.why = r.ai ? `AI: ${r.ai.reason}` : g.aiReview && ai.enabled ? "اجتاز الفحوصات (الذكاء الاصطناعي غير متاح الآن)" : "اجتاز الفحوصات";
+  if (g.aiReview && ai.enabled && !r.ai) { r.decision = "skip"; r.why = "الذكاء الاصطناعي غير متاح الآن، لم نشترِ بدونه"; return r; }
+  r.why = r.ai ? `AI: ${r.ai.reason}` : "اجتاز الفحوصات";
   return r;
 }
