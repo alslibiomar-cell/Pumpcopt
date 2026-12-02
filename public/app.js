@@ -88,7 +88,7 @@ const badge = (label, v) => v == null ? `<span class="badge">${label} —</span>
 
 async function renderChecks() {
   const r = await api("GET", "/api/checks");
-  $("aiStatus").textContent = r.aiAvailable ? `🤖 مراجعة الذكاء الاصطناعي مفعّلة: ${r.model}` : "مراجعة الذكاء الاصطناعي غير مفعّلة (تحتاج مفتاح Gemini المجاني أو Claude). فحص الأمان والانتشار يعمل.";
+  $("aiStatus").textContent = r.aiAvailable ? `🤖 مراجعة الذكاء الاصطناعي مفعّلة: ${r.model}${r.aiError ? ` · آخر خطأ: ${r.aiError.slice(0, 120)}` : ""}` : "مراجعة الذكاء الاصطناعي غير مفعّلة (تحتاج مفتاح Gemini المجاني أو Claude). فحص الأمان والانتشار يعمل.";
   $("checks").innerHTML = r.checks.length ? r.checks.slice(0, 10).map((c) => `
     <details style="padding:8px 0;border-bottom:1px solid var(--line)"><summary>
       <div class="row" style="border:0;padding:0"><b>${c.decision === "copy" ? "✅" : "⛔"} <bdi dir="ltr">${esc(c.info?.symbol ? "$" + c.info.symbol : short(c.mint))}</bdi>${c.seen > 1 ? ` <span class="muted">×${c.seen}</span>` : ""}</b>

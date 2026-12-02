@@ -179,11 +179,30 @@ export class AiReviewer {
   get enabled() { return this.provider !== "off"; }
   get label() { return this.provider === "off" ? "off" : `${this.provider === "claude" ? "Claude" : "Gemini (مجاني)"} · ${this.model}`; }
 
+  /** Calls per minute we allow ourselves (Gemini's free tier is about 10). */
+  maxPerMin = Number(process.env.AI_MAX_PER_MIN ?? 8);
+  private calls: number[] = [];
+  private pauseUntil = 0;
+  lastError: string | null = null;
+
   async review(data: object): Promise<Verdict | null> {
+    const now = Date.now();
+    if (now < this.pauseUntil) return null; // quota hit: rest, the other checks still run
+    this.calls = this.calls.filter((t) => now - t < 60_000);
+    if (this.calls.length >= this.maxPerMin) return null;
+    this.calls.push(now);
     try {
       if (this.provider === "claude") return await this.claude(data);
       if (this.provider === "gemini") return await this.gemini(data);
-    } catch (e) { console.error(`[ai:${this.provider}]`, (e as Error).message); }
+    } catch (e) {
+      const msg = (e as Error).message.replace(/\s+/g, " ").slice(0, 300);
+      this.lastError = msg;
+      if (/\b429\b|RESOURCE_EXHAUSTED|rate/i.test(msg)) {
+        const wait = Number(/retry in ([\d.]+)s/i.exec(msg)?.[1] ?? /"retryDelay": ?"(\d+)s"/.exec(msg)?.[1] ?? 60);
+        this.pauseUntil = Date.now() + Math.min(Math.max(wait, 30), 3600) * 1000;
+        console.error(`[ai:${this.provider}] quota reached, pausing AI for ${Math.round((this.pauseUntil - Date.now()) / 1000)}s`);
+      } else console.error(`[ai:${this.provider}]`, msg);
+    }
     return null;
   }
 
@@ -231,7 +250,12 @@ export class AiReviewer {
         },
       }),
     }), 8000, "gemini");
-    if (!r.ok) throw new Error(`gemini ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (!r.ok) {
+      const body = await r.text();
+      let why = body.slice(0, 300);
+      try { const e = JSON.parse(body).error; why = `${e.status ?? ""} ${e.message ?? ""}`; } catch { /* not JSON */ }
+      throw new Error(`gemini ${r.status}: ${why}`);
+    }
     const j: any = await r.json();
     const text = j?.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
     return text ? valid(JSON.parse(text)) : null;
@@ -264,6 +288,6 @@ export async function screenToken(conn: Connection, ai: AiReviewer, mint: string
     r.ai = await ai.review({ mint, safety: r.safety, buzz: r.buzz, safetyNotes: r.safetyNotes, buzzNotes: r.buzzNotes, info: r.info });
     if (r.ai?.verdict === "skip") { r.decision = "skip"; r.why = `AI: ${r.ai.reason}`; return r; }
   }
-  r.why = r.ai ? `AI: ${r.ai.reason}` : "اجتاز الفحوصات";
+  r.why = r.ai ? `AI: ${r.ai.reason}` : g.aiReview && ai.enabled ? "اجتاز الفحوصات (الذكاء الاصطناعي غير متاح الآن)" : "اجتاز الفحوصات";
   return r;
 }

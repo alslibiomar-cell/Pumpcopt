@@ -130,3 +130,21 @@ test("checks list shows each token once, with how many buys were screened", asyn
   assert.equal(e.checks.length, 2);
   assert.equal(e.checks[1].seen, 7);
 });
+
+test("AI quota (429): one clear log line, AI pauses, calls are capped per minute", async () => {
+  const ai = new AiReviewer({ GEMINI_API_KEY: "k" } as any);
+  let calls = 0;
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async () => { calls++; return new Response(JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded. Please retry in 41.2s." } }, null, 2), { status: 429 }); }) as any;
+  try {
+    assert.equal(await ai.review({}), null);
+    assert.match(ai.lastError!, /429: RESOURCE_EXHAUSTED Quota exceeded/);
+    assert.ok(!ai.lastError!.includes("\n"));
+    assert.equal(await ai.review({}), null);
+    assert.equal(calls, 1); // paused, no second call
+  } finally { globalThis.fetch = orig; }
+  const b = new AiReviewer({ GEMINI_API_KEY: "k" } as any); b.maxPerMin = 2;
+  let n = 0;
+  globalThis.fetch = (async () => { n++; return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"verdict":"copy","reason":"ok"}' }] } }] })); }) as any;
+  try { for (let i = 0; i < 4; i++) await b.review({}); assert.equal(n, 2); } finally { globalThis.fetch = orig; }
+});

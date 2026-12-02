@@ -140,7 +140,7 @@ async function main() {
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
     "GET /api/state": () => ({ ...engine.state, ranking, lastSeen, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
     "GET /api/names": () => names,
-    "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.label, checks: engine.checks.slice(0, 50) }),
+    "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.label, aiError: ai.lastError, checks: engine.checks.slice(0, 50) }),
     "GET /api/activity": () => activity.summary(candidates),
     // Candles around a trade: GeckoTerminal first, our own price samples as fallback.
     "GET /api/candles": async (q) => {
