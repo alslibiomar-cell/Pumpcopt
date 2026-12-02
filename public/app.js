@@ -136,7 +136,7 @@ async function renderCompare(c) {
     return `<div class="l">${name}</div>` + vals.map((v, i) => `<div class="${i === w ? "win" : ""} ${colorize && v != null ? cls(v) : ""}">${v === undefined ? "—" : fmt(v)}</div>`).join("");
   };
   $("cmpTable").innerHTML = `<div class="cmp">
-    <div class="h"></div><div class="h">👤 المتداولون</div><div class="h">🤖 وكيلنا</div>
+    <div class="h"></div><div class="h">👤 المتداولون</div><div class="h">🤖 Claude</div>
     ${row("صفقات مغلقة", [t.closed, a.closed], (v) => v, false, false)}
     ${row("نسبة الفوز", [t.winRate, a.winRate], pctTxt)}
     ${row("الربح / الخسارة", [t.pnlEur, a.pnlEur], eurTxt, true)}
@@ -149,13 +149,13 @@ async function renderCompare(c) {
   if (!a.closed && !t.closed) lines.push(`<div class="muted">لا توجد صفقات مغلقة بعد في هذه الفترة. اترك البوت يعمل وارجع لاحقاً.</div>`);
   else if (t.closed && a.closed) {
     const diff = (a.avgEur ?? 0) - (t.avgEur ?? 0);
-    lines.push(`<div class="row"><span>${diff >= 0 ? "✅ متوسط صفقة وكيلنا أفضل من المتداولين بـ" : "⚠️ متوسط صفقة المتداولين أفضل من وكيلنا بـ"}</span><b class="${cls(diff)}">${eur(Math.abs(diff))}</b></div>`);
+    lines.push(`<div class="row"><span>${diff >= 0 ? "✅ متوسط صفقة Claude أفضل من المتداولين بـ" : "⚠️ متوسط صفقة المتداولين أفضل من Claude بـ"}</span><b class="${cls(diff)}">${eur(Math.abs(diff))}</b></div>`);
   }
   lines.push(`<div class="row"><span>مراجعة الذكاء الاصطناعي</span><b class="muted" style="font-size:13px">${c.aiModel ? `<bdi dir="ltr">${esc(c.aiModel)}</bdi>` : "غير مفعّلة (فحص الأمان والانتشار فقط)"}</b></div>`);
   const enough = a.closed >= 30;
   lines.push(`<p class="${enough && a.pnlEur > 0 ? "muted" : "warn"}">${enough
-    ? (a.pnlEur > 0 ? "عدد الصفقات كافٍ لبداية حكم. حتى لو النتيجة رابحة، الأداء السابق لا يضمن المستقبل، وابدأ بمبلغ صغير تقبل خسارته." : "وكيلنا خاسر في هذه الفترة. لا يُنصح بالتداول بأموال حقيقية الآن.")
-    : `الحكم يحتاج على الأقل 30 صفقة مغلقة لوكيلنا (الآن ${a.closed}). قبل ذلك النتيجة قد تكون حظاً.`}</p>`);
+    ? (a.pnlEur > 0 ? "عدد الصفقات كافٍ لبداية حكم. حتى لو النتيجة رابحة، الأداء السابق لا يضمن المستقبل، وابدأ بمبلغ صغير تقبل خسارته." : "Claude Smart Trader خاسر في هذه الفترة. لا يُنصح بالتداول بأموال حقيقية الآن.")
+    : `الحكم يحتاج على الأقل 30 صفقة مغلقة لـ Claude Smart Trader (الآن ${a.closed}). قبل ذلك النتيجة قد تكون حظاً.`}</p>`);
   $("cmpVerdict").innerHTML = lines.join("");
   const pw = Object.entries(t.perWallet).sort((x, y) => y[1].pnlEur - x[1].pnlEur);
   $("cmpTraders").innerHTML = pw.length ? pw.map(([w, v]) => `<div class="row"><span><bdi>${esc(label(w))}</bdi> <span class="muted">· ${v.closed} صفقة · فوز ${pctTxt(v.winRate)}</span></span><b class="${cls(v.pnlEur)}">${eur(v.pnlEur)}</b></div>`).join("")

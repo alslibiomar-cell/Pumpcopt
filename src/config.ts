@@ -16,7 +16,7 @@ export const defaultConfig: Config = {
   dailyLossLimitEur: 100,
   slippagePct: 0.03,
   feePct: 0.01,
-  topN: 5,
+  topN: 10,
   agentTakeProfitPct: 0.15,
   agentStopLossPct: 0.1,
   agentMaxHoldMinutes: 30,
