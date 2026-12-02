@@ -1,4 +1,4 @@
-// Side-by-side scoreboard: the real traders vs plain copying (every buy) vs our AI agent (filtered copy).
+// Side-by-side scoreboard: the real traders vs our AI agent.
 import type { ClosedTrade } from "./types.ts";
 
 export interface Summary {
@@ -17,19 +17,6 @@ export function summarize(history: ClosedTrade[], open: { pnlEurNow?: number | n
     pnlEur: sum, avgEur: h.length ? sum / h.length : null,
     bestEur: h.length ? Math.max(...pnl) : null, worstEur: h.length ? Math.min(...pnl) : null,
     open: open.length, openPnlEur: open.reduce((s, p) => s + (p.pnlEurNow ?? 0), 0),
-  };
-}
-
-/** Trades plain copying took that the AI agent did not: what the filter saved (positive) or missed (negative). */
-export function filterEffect(ai: ClosedTrade[], aiOpenMints: string[], plain: ClosedTrade[], since: number) {
-  const aiMints = new Set([...ai.map((t) => t.mint), ...aiOpenMints]);
-  const skipped = plain.filter((t) => t.closedAt >= since && !aiMints.has(t.mint));
-  const pnl = skipped.reduce((s, t) => s + t.pnlEur, 0);
-  return {
-    skippedTrades: skipped.length,
-    skippedLosers: skipped.filter((t) => t.pnlEur <= 0).length,
-    skippedWinners: skipped.filter((t) => t.pnlEur > 0).length,
-    savedEur: -pnl, // skipping a -10 € trade saved 10 €; skipping a +10 € trade missed 10 €
   };
 }
 

@@ -14,7 +14,7 @@ import { startApi } from "./server.ts";
 import { ActivityTracker } from "./activity.ts";
 import { LocalSamples, geckoCandles } from "./candles.ts";
 import { AiReviewer, screenToken } from "./checks.ts";
-import { summarize, filterEffect, traderSummary } from "./compare.ts";
+import { summarize, traderSummary } from "./compare.ts";
 import type { Config } from "./types.ts";
 
 const env = process.env;
@@ -41,9 +41,7 @@ const candidates: string[] = rawCandidates.map((c) => {
 const solEur = env.FIXED_SOL_EUR ? new FixedPrice(Number(env.FIXED_SOL_EUR)) : new CoinGeckoPrice(); // fixed price: offline dev only
 const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
 const engine = new CopyEngine(cfg, exec, solEur);
-// "Plain copy" shadow: same rules, no AI filter, always paper trading. Only used for the compare page.
-const shadow = new CopyEngine(cfg, new SimExecutor(cfg), solEur);
-const engines = [engine, shadow];
+const engines = [engine];
 const stats = new StatsTracker();
 const ai = new AiReviewer();
 // Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
@@ -74,10 +72,6 @@ if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
 const save = () => writeFileSync(STATE, JSON.stringify(engine.toJSON()));
 engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slice(0, 200)); save(); };
 
-const SHADOW = `${DATA}/state-shadow.json`;
-if (existsSync(SHADOW)) { const { config: _c, ...j } = JSON.parse(readFileSync(SHADOW, "utf8")); shadow.restore(j); } // rules come from the main engine
-shadow.enabled = true; shadow.useTradeLimit = false;
-shadow.onEvent = () => writeFileSync(SHADOW, JSON.stringify(shadow.toJSON()));
 const COMPARE = `${DATA}/compare.json`;
 let compareSince = existsSync(COMPARE) ? JSON.parse(readFileSync(COMPARE, "utf8")).since : Date.now();
 writeFileSync(COMPARE, JSON.stringify({ since: compareSince }));
@@ -96,14 +90,13 @@ watcher.onTrade = (t, sig) => {
   activity.record(t.wallet, t.ts, sig);
   samples.add(t.mint, t.ts, t.priceSol);
   engine.onTraderTrade(t).catch((e) => console.error("[engine]", e));
-  shadow.onTraderTrade(t).catch((e) => console.error("[shadow]", e));
 };
 
 function rerank() {
   const top = rankTraders(stats.stats(), cfg.topN);
   // until we have enough history, fall back to the candidate order
   const ranking = top.length >= cfg.topN ? top : [...top, ...candidates.filter((c) => !top.includes(c))].slice(0, cfg.topN);
-  engine.setRanking(ranking); shadow.setRanking(ranking);
+  engine.setRanking(ranking);
   console.log("[rank]", ranking.join(", "));
 }
 
@@ -171,15 +164,13 @@ async function main() {
     },
     // Encrypted with BOT_WALLET_PASSPHRASE: save it as BOT_WALLET_ENCRYPTED so a redeploy never loses the wallet.
     "GET /api/wallet-backup": () => ({ BOT_WALLET_ENCRYPTED: exportBotWallet(bot, env.BOT_WALLET_PASSPHRASE!), saved: !!env.BOT_WALLET_ENCRYPTED }),
-    // Real traders vs plain copy (every buy) vs our AI agent, all from the same start time.
+    // Real traders vs our AI agent, all from the same start time.
     "GET /api/compare": () => {
-      const st = engine.state, plain = shadow.state;
+      const st = engine.state;
       return {
         since: compareSince, mode: cfg.mode, entryEur: cfg.entryEur,
         traders: traderSummary(stats.closedTrades, compareSince, cfg.entryEur),
-        plain: { ...summarize(shadow.history, plain.openPositions, compareSince), activeTrader: plain.activeTrader, paused: plain.paused },
         ai: { ...summarize(engine.history, st.openPositions, compareSince), activeTrader: st.activeTrader, paused: st.paused, enabled: st.enabled },
-        filter: filterEffect(engine.history, st.openPositions.map((p) => p.mint), shadow.history, compareSince),
         aiModel: ai.enabled && cfg.aiReview ? ai.label : null,
       };
     },

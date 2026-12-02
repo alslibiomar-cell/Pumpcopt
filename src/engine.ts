@@ -25,8 +25,6 @@ export class CopyEngine {
   enabled = true;
   /** Trades opened since the last start (for the trial trade limit). */
   tradesTaken = 0;
-  /** The plain-copy shadow ignores the trial limit. */
-  useTradeLimit = true;
   onEvent?: (e: EngineEvent) => void;
   /** Optional pre-buy screen (the "AI trader"). */
   screen?: (t: TraderTrade) => Promise<CheckReport>;
@@ -173,7 +171,7 @@ export class CopyEngine {
     if (this.paused) return skip("paused: daily loss limit");
     if (this.positions.has(t.mint) || this.opening.has(t.mint)) return skip("already holding this token");
     if (this.positions.size + this.opening.size >= this.cfg.maxOpenPositions) return skip("max open positions");
-    if (this.useTradeLimit && this.cfg.tradeLimit > 0 && this.tradesTaken + this.opening.size >= this.cfg.tradeLimit) return skip("trade limit reached");
+    if (this.cfg.tradeLimit > 0 && this.tradesTaken + this.opening.size >= this.cfg.tradeLimit) return skip("trade limit reached");
     this.opening.add(t.mint);
     try { await this.openPosition(t); } finally { this.opening.delete(t.mint); }
   }

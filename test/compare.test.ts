@@ -4,14 +4,14 @@ import { CopyEngine } from "../src/engine.ts";
 import { SimExecutor, FixedPrice } from "../src/sim.ts";
 import { defaultConfig } from "../src/config.ts";
 import { StatsTracker } from "../src/stats.ts";
-import { summarize, filterEffect, traderSummary } from "../src/compare.ts";
+import { summarize, traderSummary } from "../src/compare.ts";
 
 const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, stopLossPct: null, dailyLossLimitEur: 1e9 };
 let ts = 1_000_000;
 const buy = (mint: string, priceSol: number) => ({ wallet: "A", mint, side: "buy" as const, priceSol, ts: ts++ });
 const sell = (mint: string, priceSol: number) => ({ wallet: "A", mint, side: "sell" as const, priceSol, ts: ts++ });
 
-test("AI agent vs plain copy: the filter's saved/missed money is counted", async () => {
+test("AI agent vs real traders: summaries", async () => {
   const c = { ...cfg };
   const ai = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
   const plain = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
@@ -30,9 +30,6 @@ test("AI agent vs plain copy: the filter's saved/missed money is counted", async
   assert.ok(Math.abs(a.pnlEur - 25) < 1e-6);        // 50 € × +50 %
   assert.ok(Math.abs(p.pnlEur - (25 - 40)) < 1e-6); // plus 50 € × −80 %
 
-  const f = filterEffect(ai.history, [], plain.history, 0);
-  assert.equal(f.skippedTrades, 1); assert.equal(f.skippedLosers, 1);
-  assert.ok(Math.abs(f.savedEur - 40) < 1e-6);
 
   const tr = traderSummary(stats.closedTrades, 0, 50);
   assert.equal(tr.closed, 2); assert.equal(tr.winRate, 0.5);
@@ -45,21 +42,16 @@ test("compare only counts trades since the start time", () => {
   const s = summarize([t(5, 10), t(20, -3), t(30, 7)], [{ pnlEurNow: 2 }, { pnlEurNow: null }], 10);
   assert.equal(s.closed, 2); assert.equal(s.pnlEur, 4); assert.equal(s.bestEur, 7); assert.equal(s.worstEur, -3);
   assert.equal(s.open, 2); assert.equal(s.openPnlEur, 2);
-  const f = filterEffect([], [], [t(5, -100), t(20, 6)], 10);
-  assert.equal(f.skippedTrades, 1); assert.equal(f.savedEur, -6); // a missed winner
   const empty = summarize([], [], 0);
   assert.equal(empty.winRate, null); assert.equal(empty.avgEur, null);
 });
 
-test("trial: our agent takes 3 trades then stops new entries; the plain-copy shadow keeps going", async () => {
+test("trial: our agent takes 3 trades then stops new entries", async () => {
   const c = { ...cfg, tradeLimit: 3, maxOpenPositions: 10 };
   const ai = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
-  const plain = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
-  plain.useTradeLimit = false;
-  for (const e of [ai, plain]) e.setRanking(["A"]);
-  for (const m of ["t1", "t2", "t3", "t4", "t5"]) { const t = buy(m, 1); await ai.onTraderTrade(t); await plain.onTraderTrade(t); }
+  ai.setRanking(["A"]);
+  for (const m of ["t1", "t2", "t3", "t4", "t5"]) await ai.onTraderTrade(buy(m, 1));
   assert.equal(ai.openPositions.length, 3); assert.equal(ai.tradesTaken, 3);
-  assert.equal(plain.openPositions.length, 5);
   assert.ok(ai.events.some((e) => e.type === "skipped" && e.reason === "trade limit reached"));
   // sells still follow the trader after the limit
   await ai.onTraderTrade(sell("t1", 2)); assert.equal(ai.openPositions.length, 2);

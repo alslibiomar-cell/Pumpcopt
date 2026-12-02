@@ -54,7 +54,7 @@
   details summary::-webkit-details-marker { display:none; }
   .badge { font-size:12px; font-weight:700; padding:2px 8px; border-radius:99px; background:#232937; }
   .b-good { background:#3ddc9726; color:var(--green); } .b-mid { background:#ffb54726; color:var(--orange); } .b-bad { background:#ff5d6c26; color:var(--red); }
-  .cmp { display:grid; grid-template-columns: 1.1fr 1fr 1fr 1fr; gap:0; font-size:13px; }
+  .cmp { display:grid; grid-template-columns: 1.2fr 1fr 1fr; gap:0; font-size:13px; }
   .cmp > div { padding:7px 4px; border-bottom:1px solid var(--line); text-align:center; }
   .cmp > div.h { font-weight:700; font-size:12px; color:var(--muted); }
   .cmp > div.l { text-align:start; color:var(--muted); }
@@ -111,8 +111,7 @@
   <div class="card"><h2>كل متداول (نتائجه الحقيقية بحجم دخولنا)</h2><div id="cmpTraders"></div></div>
   <div class="card">
     <p class="muted">• <b>المتداولون</b>: ربحهم الفعلي بأسعارهم لو دخلنا بنفس المبلغ في كل صفقة لهم، بدون رسوم ولا تأخير.<br>
-    • <b>نسخ بدون فلتر</b>: البوت ينسخ كل شراء للمتداول المتابَع بنفس القواعد، مع الرسوم والانزلاق.<br>
-    • <b>وكيلنا الذكي</b>: نفس الشيء لكن يتجاهل التوكنات التي يرفضها فحص الأمان والانتشار والذكاء الاصطناعي.</p>
+    • <b>وكيلنا الذكي</b>: ينسخ صفقات المتداول المتابَع مع الرسوم والانزلاق، ويتجاهل التوكنات التي يرفضها فحص الأمان والانتشار والذكاء الاصطناعي.</p>
     <button id="cmpReset">بدء مقارنة جديدة من الآن</button>
   </div>
 </section>
