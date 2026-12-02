@@ -97,14 +97,7 @@ function rerank() {
 async function main() {
   console.log(`[boot] mode=${cfg.mode} bot wallet=${bot.publicKey.toBase58()} ai=${ai.label}`);
   if (!candidates.length) console.warn("[boot] candidates.json is empty: add trader wallets to copy");
-  if (env.SKIP_BACKFILL !== "1") {
-    for (const w of candidates) {
-      try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
-      catch (e) { console.error("[backfill]", w, (e as Error).message); }
-    }
-  }
-  rerank();
-  await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
+  rerank(); // candidate order until the backfill has run
   setInterval(rerank, 60 * 60 * 1000);
 
   // Agent scanners: new pump.fun tokens with early momentum, and trending (boosted) tokens.
@@ -209,6 +202,18 @@ async function main() {
       return { signature: await sendAndConfirmTransaction(conn, tx, [bot]) };
     },
   }, env.STATIC_DIR ?? "./public");
+
+  // History and live watching start after the app is up: with many wallets the backfill takes minutes.
+  (async () => {
+    if (env.SKIP_BACKFILL !== "1") {
+      for (const w of candidates) {
+        try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
+        catch (e) { console.error("[backfill]", w, (e as Error).message); }
+      }
+    }
+    rerank();
+    await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
+  })().catch((e) => console.error("[boot]", e));
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
