@@ -67,3 +67,16 @@ test("take-profit at +15% sells; stop-loss 0 means off", async () => {
   await e.onPrice("tp", 1.16, ts++); assert.equal(e.openPositions.length, 1);
   assert.equal(e.history[0].reason, "take_profit");
 });
+
+test("traders' open trades: bought and not yet sold, old ones hidden", () => {
+  const s = new StatsTracker();
+  const T = 10_000_000;
+  s.record({ wallet: "A", mint: "x", side: "buy", priceSol: 1, ts: T });
+  s.record({ wallet: "A", mint: "x", side: "buy", priceSol: 2, ts: T + 1 });
+  s.record({ wallet: "B", mint: "y", side: "buy", priceSol: 1, ts: T + 2 });
+  s.record({ wallet: "B", mint: "y", side: "sell", priceSol: 1.5, ts: T + 3 });
+  s.record({ wallet: "C", mint: "z", side: "buy", priceSol: 1, ts: T - 7 * 3600_000 });
+  const o = s.openLots(T + 10);
+  assert.deepEqual(o.map((l) => l.mint), ["x"]);
+  assert.equal(o[0].buys, 2); assert.equal(o[0].costSol, 2); assert.equal(o[0].tokens, 1.5);
+});

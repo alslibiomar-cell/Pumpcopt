@@ -2,7 +2,7 @@ import type { TraderStats, TraderTrade } from "./types.ts";
 
 const WEEK = 7 * 24 * 3600 * 1000;
 
-interface Lot { tokens: number; costSol: number }
+interface Lot { tokens: number; costSol: number; openedAt: number; lastTs: number; buys: number }
 interface Closed { pnlSol: number; ts: number }
 
 /** Builds 7-day realized PnL / win rate per wallet from observed trades (average-cost basis). */
@@ -14,11 +14,12 @@ export class StatsTracker {
   record(t: TraderTrade, sig?: string) {
     if (sig) { if (this.seen.has(sig)) return; this.seen.add(sig); }
     const k = t.wallet + "|" + t.mint;
-    const lot = this.lots.get(k) ?? { tokens: 0, costSol: 0 };
+    const lot = this.lots.get(k) ?? { tokens: 0, costSol: 0, openedAt: t.ts, lastTs: t.ts, buys: 0 };
+    lot.lastTs = Math.max(lot.lastTs ?? 0, t.ts);
     if (t.side === "buy") {
       // a buy event only carries price; store unit cost via 1 "unit" scaled by price
       const tokens = 1 / t.priceSol; // normalized: 1 SOL per buy
-      lot.tokens += tokens; lot.costSol += 1;
+      lot.tokens += tokens; lot.costSol += 1; lot.buys = (lot.buys ?? 0) + 1;
       this.lots.set(k, lot);
       return;
     }
@@ -32,6 +33,17 @@ export class StatsTracker {
     const arr = this.closed.get(t.wallet) ?? [];
     arr.push({ pnlSol: proceeds - cost, ts: t.ts });
     this.closed.set(t.wallet, arr);
+  }
+
+  /** Positions the traders still hold (bought, not fully sold), active within maxAgeMs. Units: per 1 SOL per buy. */
+  openLots(now = Date.now(), maxAgeMs = 6 * 3600_000) {
+    const out: { wallet: string; mint: string; tokens: number; costSol: number; openedAt: number; lastTs: number; buys: number }[] = [];
+    for (const [k, l] of this.lots) {
+      if (now - l.lastTs > maxAgeMs) continue;
+      const [wallet, mint] = k.split("|");
+      out.push({ wallet, mint, ...l });
+    }
+    return out.sort((a, b) => b.lastTs - a.lastTs);
   }
 
   /** Closed round trips per wallet (pnlSol per 1 SOL entry), for the compare page. */

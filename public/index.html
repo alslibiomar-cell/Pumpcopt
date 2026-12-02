@@ -102,7 +102,7 @@
   <header><h1><span class="logo">◆</span> نسخ الصفقات</h1><div class="hbtns"><span id="mode" class="pill sim">محاكاة</span><a href="#history" class="ibtn" aria-label="السجل"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></a><a href="#settings" class="ibtn" aria-label="الإعدادات"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a></div></header>
   <div id="needSetup" class="card hidden">أضف رمز الدخول من تبويب <b>الإعدادات</b> أولاً.</div>
   <div class="card" style="border-color:#5aa9ff55">
-    <h2>👥 ماذا اشترى المتداولون (مباشر)</h2>
+    <h2>👥 صفقات المتداولين المفتوحة الآن <span class="muted" style="font-weight:400">(لو دخلنا بنفس المبلغ)</span></h2>
     <div id="feed"><div class="muted">جارٍ التحميل…</div></div>
   </div>
   <div class="card" style="border-color:#3ddc9755">
@@ -119,8 +119,6 @@
       <div class="row"><span>خسائر متتالية</span><b id="losses">—</b></div>
     </details>
   </div>
-  <div class="card"><details><summary><h2 style="margin:0">🔍 آخر فحوصات الوكيل ▾</h2></summary>
-    <div id="aiStatus" class="muted" style="margin-top:8px"></div><div id="checks"></div></details></div>
 </section>
 
 <section id="v-traders" class="hidden">
@@ -128,6 +126,8 @@
   <div class="card"><h2>الترتيب (يُعاد كل ساعة حسب ربح آخر 7 أيام)</h2><div id="ranking"></div></div>
   <div class="card"><h2>النشاط خلال آخر 24 ساعة</h2><div id="activity"></div>
     <p class="muted">"متصل" = تداول على pump.fun خلال آخر 15 دقيقة. الأخضر = فترات التداول.</p></div>
+  <div class="card"><details><summary><h2 style="margin:0">🔍 آخر فحوصات الوكيل ▾</h2></summary>
+    <div id="aiStatus" class="muted" style="margin-top:8px"></div><div id="checks"></div></details></div>
 </section>
 
 <section id="v-trade" class="hidden">

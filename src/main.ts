@@ -47,6 +47,7 @@ const ai = new AiReviewer();
 // Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
 const recentBuys = new Map<string, Map<string, number>>();
 // Live feed of what the traders are buying (home screen).
+const traderPx = new Map<string, number>(); // live prices of tokens the traders hold
 const feed: { wallet: string; mint: string; priceSol: number; ts: number; n: number }[] = [];
 // One screen per token for 2 minutes: traders often buy the same token several times in a row.
 const screenCache = new Map<string, { at: number; r: Promise<import("./checks.ts").CheckReport> }>();
@@ -116,11 +117,12 @@ async function main() {
 
   // stop-loss / take-profit loop
   setInterval(async () => {
-    const mints = [...new Set(engines.flatMap((e) => e.openPositions.map((p) => p.mint)))];
+    const lots = stats.openLots().slice(0, 30).map((l) => l.mint);
+    const mints = [...new Set([...engines.flatMap((e) => e.openPositions.map((p) => p.mint)), ...lots])];
     if (!mints.length) return;
     try {
       const px = await tokenPricesSol(conn, mints);
-      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); for (const e of engines) await e.onPrice(m, p, Date.now()); }
+      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); traderPx.set(m, p); for (const e of engines) await e.onPrice(m, p, Date.now()); }
       for (const e of engines) await e.checkTimeouts(Date.now(), px);
     } catch (e) { console.error("[prices]", (e as Error).message); }
   }, 5000);
@@ -186,6 +188,17 @@ async function main() {
         return { ...f, symbol: chk?.info?.symbol ?? null, status, why: status === "rejected" ? chk!.why : null };
       });
     },
+    // Trades the traders have open right now, with live P/L scaled to our entry size.
+    "GET /api/trader-open": () => stats.openLots().slice(0, 30).map((l) => {
+      const now = traderPx.get(l.mint) ?? null;
+      const ratio = now ? (l.tokens * now) / l.costSol - 1 : null;
+      const chk = engine.checks.find((c) => c.mint === l.mint);
+      return {
+        wallet: l.wallet, mint: l.mint, openedAt: l.openedAt, buys: l.buys, entryPriceSol: l.costSol / l.tokens, priceSol: now,
+        pnlPct: ratio === null ? null : ratio * 100, pnlEur: ratio === null ? null : ratio * cfg.entryEur,
+        symbol: chk?.info?.symbol ?? null, copied: engine.openPositions.some((p) => p.mint === l.mint),
+      };
+    }),
     "GET /api/history": () => engine.history.slice(-200).reverse(),
     "GET /api/events": () => engine.events.slice(-200).reverse(),
     "GET /api/traders": () => stats.stats().sort((a, b) => b.realizedPnlSol7d - a.realizedPnlSol7d),

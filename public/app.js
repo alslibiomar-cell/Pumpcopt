@@ -101,20 +101,19 @@ const pctTxt = (v) => (v == null ? "—" : `\u2066${Math.round(v * 100)}%\u2069`
 const eurTxt = (v) => (v == null ? "—" : eur(v));
 const sinceTxt = (t) => new Date(t).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-const feedStatus = {
-  copied: ["✅ نسخه وكيلنا", "b-good"], rejected: ["⛔ رفضه الفحص", "b-bad"],
-  seen: ["⏳ لم يُنسخ", "b-mid"], not_followed: ["— غير متابَع الآن", ""],
-};
 async function renderFeed() {
-  const f = await api("GET", "/api/feed");
+  const f = await api("GET", "/api/trader-open");
   if (!S.solUsd) S.solUsd = (await api("GET", "/api/wallet").catch(() => ({}))).solUsd;
+  const usd = S.solUsd || 0, px = (v) => (v == null ? "—" : usd ? fmtP(v * usd) : v.toPrecision(3) + " SOL");
   $("feed").innerHTML = f.length ? f.map((x) => {
-    const [txt, c] = feedStatus[x.status] || ["", ""];
-    return `<div style="padding:8px 0;border-bottom:1px solid var(--line)">
-      <div class="row" style="border:0;padding:0"><b><bdi dir="ltr">${esc(x.symbol ? "$" + x.symbol : short(x.mint))}</bdi>${x.n > 1 ? ` <span class="muted"><bdi dir="ltr">×${x.n}</bdi></span>` : ""}</b><span class="badge ${c}">${txt}</span></div>
-      <div class="row" style="border:0;padding:0"><span class="muted">اشترى <bdi>${esc(label(x.wallet))}</bdi> · ${hm(x.ts)}</span><span class="muted">${S.solUsd ? fmtP(x.priceSol * S.solUsd) : ""}</span></div>
-      ${x.why ? `<div class="muted" style="font-size:12px">${esc(x.why)}</div>` : ""}</div>`;
-  }).join("") : `<div class="muted">لم يشترِ أي متداول بعد منذ تشغيل الخادم.</div>`;
+    const has = x.pnlEur != null;
+    return `<div style="padding:9px 0;border-bottom:1px dashed #1a233099">
+      <div class="row" style="border:0;padding:0"><b><bdi dir="ltr">${esc(x.symbol ? "$" + x.symbol : short(x.mint))}</bdi>${x.copied ? ` <span class="badge b-good">🤖 معنا</span>` : ""}</b>
+        <b class="${has ? cls(x.pnlEur) : "muted"}" style="font-size:19px">${has ? `${x.pnlEur >= 0 ? "▲" : "▼"} ${eur(x.pnlEur)}` : "—"}</b></div>
+      <div class="row" style="border:0;padding:1px 0"><span class="muted"><bdi>${esc(label(x.wallet))}</bdi> · ${hm(x.openedAt)}${x.buys > 1 ? ` · <bdi dir="ltr">×${x.buys}</bdi>` : ""}</span>
+        <span class="${has ? cls(x.pnlPct) : "muted"}">${has ? `\u2066${x.pnlPct >= 0 ? "+" : ""}${x.pnlPct.toFixed(1)}%\u2069` : "بانتظار السعر"}</span></div>
+      <div class="muted" style="font-size:13px">الدخول ${px(x.entryPriceSol)} · الآن ${px(x.priceSol)}</div></div>`;
+  }).join("") : `<div class="muted">لا توجد صفقات مفتوحة للمتداولين الآن.</div>`;
 }
 
 async function renderRecent() {
@@ -349,9 +348,9 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
     if (!Object.keys(S.names).length) S.names = await api("GET", "/api/names");
     S.state = await api("GET", "/api/state");
     renderHome();
-    if (view === "home") await Promise.all([renderFeed(), renderRecent(), renderChecks()]);
+    if (view === "home") await Promise.all([renderFeed(), renderRecent()]);
     if (view === "compare") await renderCompare();
-    if (view === "traders") await renderTraders();
+    if (view === "traders") await Promise.all([renderTraders(), renderChecks()]);
     if (view === "history") await renderHistory();
     if (view === "trade") await renderTrade();
     if (view === "wallet") await renderWallet();
