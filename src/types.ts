@@ -18,6 +18,12 @@ export interface Config {
   slippagePct: number;          // simulated slippage per fill
   feePct: number;               // pump.fun fee per fill (~1%)
   topN: number;                 // how many traders to keep in the ranking
+  // Independent agent (trades on its own, not copying):
+  agentTakeProfitPct: number;   // sell at +X (0 = off)
+  agentStopLossPct: number;     // sell at -X (0 = off)
+  agentMaxHoldMinutes: number;  // sell after this long (0 = off)
+  agentMinMomentumPct: number;  // new token must be up this much since launch to be considered
+  agentScreensPerMin: number;   // max token checks per minute (protects the free AI quota)
 }
 
 export interface TraderStats {
@@ -46,6 +52,7 @@ export interface Position {
   costEur: number;
   entryPriceSol: number;
   openedAt: number;
+  source?: "new" | "trending" | "smart"; // independent agent: where the idea came from
   traderPriceSol?: number;  // what the copied trader paid, to compare with our fill
   solEurAtEntry?: number;
   solUsdAtEntry?: number;

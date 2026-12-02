@@ -55,8 +55,8 @@ function renderHome() {
   const lim = s.config.tradeLimit || 0, done = lim && s.tradesTaken >= lim;
   $("status").textContent = s.paused ? "متوقف اليوم (حد الخسارة)" : !s.enabled ? "متوقف"
     : done ? `انتهت التجربة: ${lim} من ${lim} صفقات ✓` : lim ? `يعمل ✓ · صفقة ${s.tradesTaken} من ${lim}` : "يعمل ✓";
-  $("active").textContent = s.watchingAll ? "👀 يراقب كل المتداولين، وينسخ أول من يشتري" : `🔒 مع ${label(s.activeTrader)}`;
-  $("losses").textContent = `${s.consecutiveLosses} من ${s.config.maxConsecutiveLosses}`;
+  $("active").textContent = s.blocked ? `⏸ ${s.blocked}` : `🔍 يبحث بنفسه عن فرص${s.scanner?.connected ? ` · شاهد ${s.scanner.seen} توكن جديد` : ""}`;
+  $("scanned").innerHTML = (s.scanned || []).slice(0, 8).map((x) => `<div class="row"><span><bdi dir="ltr">${esc(short(x.mint))}</bdi> <span class="muted">· ${esc(srcTxt(x))}</span></span><span class="muted" style="font-size:12px;text-align:left">${esc(x.result)}</span></div>`).join("") || `<div class="muted">لم يفحص شيئاً بعد</div>`;
   $("toggle").textContent = s.enabled ? "إيقاف البوت" : "تشغيل البوت";
   $("toggle").className = s.enabled ? "danger" : "primary";
   $("closeAll").classList.toggle("hidden", !s.openPositions.length);
@@ -69,7 +69,7 @@ function renderHome() {
     return `<div class="tap" data-open="${p.id}" style="padding:10px 0;border-bottom:1px solid var(--line)">
       <div class="row" style="border:0;padding:0"><b>${esc(short(p.mint))}</b>
         <b class="${has ? cls(p.pnlEurNow) : "muted"}" style="font-size:18px">${has ? `${p.pnlEurNow >= 0 ? "▲" : "▼"} ${eur(p.pnlEurNow)}` : "—"}</b></div>
-      <div class="row" style="border:0;padding:2px 0"><span class="muted">نسخ من ${esc(label(p.trader))} · ${hm(p.openedAt)}</span>
+      <div class="row" style="border:0;padding:2px 0"><span class="muted">${esc(srcTxt(p))} · ${hm(p.openedAt)}</span>
         <span class="${has ? cls(p.pnlEurNow) : "muted"}">${has ? (p.pnlEurNow >= 0 ? "ربح " : "خسارة ") + pct : "بانتظار السعر"}</span></div>
       <div class="row" style="border:0;padding:0"><span class="muted">الدخول ${usd ? fmtP(p.entryPriceSol * usd) : p.entryPriceSol.toPrecision(3) + " SOL"} · الآن ${p.lastPriceSol ? (usd ? fmtP(p.lastPriceSol * usd) : p.lastPriceSol.toPrecision(3) + " SOL") : "—"}</span>
         <span class="muted">${p.costEur.toFixed(0)} € · الشارت ←</span></div></div>`;
@@ -78,6 +78,8 @@ function renderHome() {
   for (const r of $("open").querySelectorAll("[data-open]")) r.onclick = () => openTrade(s.openPositions.find((p) => p.id == r.dataset.open), "#home");
 }
 
+// Where an agent trade came from (old copy trades have no source: show the trader).
+const srcTxt = (p) => p.source === "smart" ? `🧠 ${label(p.trader)} اشترى` : p.source === "new" ? "🚀 توكن جديد صاعد" : p.source === "trending" ? "🔥 توكن رائج" : `نسخ من ${label(p.trader)}`;
 const hm = (t) => new Date(t).toLocaleTimeString("ar", { hour: "2-digit", minute: "2-digit" });
 const dur = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} دقيقة` : `${Math.floor(m / 60)} س ${m % 60} د`; };
 
@@ -91,7 +93,7 @@ async function renderChecks() {
     <details style="padding:8px 0;border-bottom:1px solid var(--line)"><summary>
       <div class="row" style="border:0;padding:0"><b>${c.decision === "copy" ? "✅" : "⛔"} <bdi dir="ltr">${esc(c.info?.symbol ? "$" + c.info.symbol : short(c.mint))}</bdi>${c.seen > 1 ? ` <span class="muted">×${c.seen}</span>` : ""}</b>
         <span>${badge("أمان", c.safety)} ${badge("انتشار", c.buzz)}</span></div>
-      <div class="muted">${esc(label(c.trader))} · ${hm(c.at)} · ${esc(c.why)}</div></summary>
+      <div class="muted">${esc(c.trader === "new" || c.trader === "trending" ? srcTxt({ source: c.trader }) : label(c.trader))} · ${hm(c.at)} · ${esc(c.why)}</div></summary>
       <ul class="notes">${[...c.safetyNotes, ...c.buzzNotes].map((n) => `<li>${esc(n)}</li>`).join("")}${c.ai ? `<li>🤖 AI: ${c.ai.verdict === "copy" ? "انسخ" : "تجاهل"} · ${esc(c.ai.reason)}</li>` : ""}</ul>
     </details>`).join("") : `<div class="muted">لم يُفحص أي توكن بعد. الفحص يحدث عندما يشتري المتداول.</div>`;
 }
@@ -180,7 +182,7 @@ async function renderTraders() {
   }).join("");
   $("ranking").innerHTML = st.ranking.map((w, i) => {
     const x = stats.find((t) => t.wallet === w);
-    return `<div class="row"><div><b>${i + 1}. ${esc(label(w))}</b> ${w === st.activeTrader ? '<span class="star">★ الحالي</span>' : ""}
+    return `<div class="row"><div><b>${i + 1}. ${esc(label(w))}</b>
       <div class="muted">${ago(st.lastSeen?.[w])}</div></div>
       <div class="muted" style="text-align:left">${x ? `فوز ${Math.round(x.winRate7d * 100)}% · ${x.trades7d} صفقة<br>${x.realizedPnlSol7d >= 0 ? "+" : ""}${x.realizedPnlSol7d.toFixed(2)} SOL لكل 1 SOL` : "لا بيانات بعد"}</div></div>`;
   }).join("");
@@ -190,7 +192,7 @@ async function renderHistory() {
   const h = (S.history = await api("GET", "/api/history"));
   $("history").innerHTML = h.length ? h.map((t) => `
     <div class="row tap" data-id="${t.id}"><div><div class="mono">${esc(short(t.mint))}</div>
-    <div class="muted">${reasons[t.reason] || esc(t.reason)} · ${esc(label(t.trader))} · ${new Date(t.closedAt).toLocaleString("ar")}</div></div>
+    <div class="muted">${reasons[t.reason] || esc(t.reason)} · ${esc(srcTxt(t))} · ${new Date(t.closedAt).toLocaleString("ar")}</div></div>
     <b class="${cls(t.pnlEur)}">${eur(t.pnlEur)}</b></div>`).join("") : `<div class="muted">لا توجد صفقات مغلقة بعد</div>`;
   for (const r of $("history").querySelectorAll("[data-id]")) r.onclick = () => openTrade(h.find((t) => t.id == r.dataset.id), "#history");
 }
@@ -223,7 +225,7 @@ async function renderTrade() {
   const entryUsd = t.entryPriceSol * usdE, traderUsd = t.traderPriceSol ? t.traderPriceSol * usdE : null;
   const exitUsd = closed && t.exitPriceSol ? t.exitPriceSol * usdX : null;
   $("tradeMint").textContent = short(t.mint);
-  $("tradeTitle").textContent = `${label(t.trader)} · ${closed ? "صفقة مغلقة" : "صفقة مفتوحة"}`;
+  $("tradeTitle").textContent = `${srcTxt(t)} · ${closed ? "صفقة مغلقة" : "صفقة مفتوحة"}`;
   const slip = t.traderPriceSol ? (t.entryPriceSol / t.traderPriceSol - 1) * 100 : null;
   const rows = [
     ["وقت الدخول", new Date(t.openedAt).toLocaleString("ar")],
@@ -305,16 +307,16 @@ function updateFund() {
 
 const RULES = [
   ["entryEur", "مبلغ الدخول (€)", 10, 10, 500, 1],
-  ["maxConsecutiveLosses", "تبديل المتداول بعد خسائر متتالية", 1, 1, 10, 1],
-  ["idleSwitchSeconds", "البقاء مع المتداول بعد آخر صفقة له (ثانية، 0 = متداول واحد فقط)", 5, 0, 600, 1],
-  ["minSafetyScore", "🤖 أقل درجة أمان للعملة (0 = إيقاف)", 10, 0, 100, 1],
-  ["minBuzzScore", "🤖 أقل درجة انتشار (0 = إيقاف)", 5, 0, 100, 1],
-  ["aiReview", "🤖 مراجعة الذكاء الاصطناعي قبل النسخ (1 = تشغيل)", 1, 0, 1, 1],
-  ["stopLossPct", "وقف الخسارة (%، 0 = إيقاف)", 5, 0, 90, 100],
-  ["takeProfitPct", "جني الربح (%، 0 = إيقاف)", 5, 0, 500, 100],
+  ["agentTakeProfitPct", "جني الربح (%، 0 = إيقاف)", 5, 0, 500, 100],
+  ["agentStopLossPct", "وقف الخسارة (%، 0 = إيقاف)", 5, 0, 90, 100],
+  ["agentMaxHoldMinutes", "أقصى مدة للصفقة (دقيقة، 0 = بلا حد)", 5, 0, 1440, 1],
+  ["tradeLimit", "تجربة: عدد الصفقات ثم يتوقف (0 = بلا حد)", 1, 0, 100, 1],
   ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
-  ["tradeLimit", "🤖 تجربة: عدد صفقات وكيلنا ثم يتوقف (0 = بلا حد)", 1, 0, 100, 1],
-  ["maxHoldMinutes", "أقصى مدة للصفقة (دقيقة، 0 = بلا حد)", 5, 0, 1440, 1],
+  ["agentMinMomentumPct", "🚀 التوكن الجديد يجب أن يرتفع (%) قبل الشراء", 10, 0, 1000, 1],
+  ["minSafetyScore", "🛡 أقل درجة أمان (0 = إيقاف)", 10, 0, 100, 1],
+  ["minBuzzScore", "📣 أقل درجة انتشار (0 = إيقاف)", 5, 0, 100, 1],
+  ["aiReview", "🤖 مراجعة الذكاء الاصطناعي (1 = تشغيل)", 1, 0, 1, 1],
+  ["agentScreensPerMin", "عدد الفحوصات في الدقيقة", 1, 1, 30, 1],
   ["dailyLossLimitEur", "حد الخسارة اليومي (€)", 25, 25, 1000, 1],
 ];
 let draft = {};

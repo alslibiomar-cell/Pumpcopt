@@ -17,6 +17,11 @@ export const defaultConfig: Config = {
   slippagePct: 0.03,
   feePct: 0.01,
   topN: 5,
+  agentTakeProfitPct: 0.15,
+  agentStopLossPct: 0.1,
+  agentMaxHoldMinutes: 30,
+  agentMinMomentumPct: 50,
+  agentScreensPerMin: 6,
 };
 
 /** Refuse to run on mainnet unless the owner explicitly opts in. */

@@ -1,14 +1,15 @@
 // Entry point: node --env-file=.env --experimental-strip-types src/main.ts
 import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { CopyEngine } from "./engine.ts";
+import { AgentEngine, type Candidate } from "./agent.ts";
+import { NewTokenScanner, trendingTokens } from "./scanners.ts";
 import { defaultConfig, assertSafeMode } from "./config.ts";
 import { SimExecutor, CoinGeckoPrice, FixedPrice } from "./sim.ts";
 import { PumpPortalExecutor } from "./live-executor.ts";
 import { WalletWatcher } from "./watcher.ts";
 import { StatsTracker } from "./stats.ts";
 import { rankTraders } from "./ranking.ts";
-import { tokenPricesSol } from "./prices.ts";
+import { tokenPricesSol, bondingCurvePrices } from "./prices.ts";
 import { loadOrCreateBotWallet, exportBotWallet } from "./wallet.ts";
 import { startApi } from "./server.ts";
 import { ActivityTracker } from "./activity.ts";
@@ -40,26 +41,21 @@ const candidates: string[] = rawCandidates.map((c) => {
 });
 const solEur = env.FIXED_SOL_EUR ? new FixedPrice(Number(env.FIXED_SOL_EUR)) : new CoinGeckoPrice(); // fixed price: offline dev only
 const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
-const engine = new CopyEngine(cfg, exec, solEur);
-const engines = [engine];
+// Our agent trades on its own; the listed traders are only watched (for the comparison and as a "smart money" signal).
+const engine = new AgentEngine(cfg, exec, solEur);
+let ranking: string[] = [];
+const lastSeen: Record<string, number> = {};
+const scanner = new NewTokenScanner();
 const stats = new StatsTracker();
 const ai = new AiReviewer();
 // Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
 const recentBuys = new Map<string, Map<string, number>>();
-// Live feed of what the traders are buying (home screen).
 const traderPx = new Map<string, number>(); // live prices of tokens the traders hold
-const feed: { wallet: string; mint: string; priceSol: number; ts: number; n: number }[] = [];
-// One screen per token for 2 minutes: traders often buy the same token several times in a row.
-const screenCache = new Map<string, { at: number; r: Promise<import("./checks.ts").CheckReport> }>();
-engine.screen = (t) => {
-  const hit = screenCache.get(t.mint);
-  if (hit && Date.now() - hit.at < 120_000) return hit.r.then((r) => ({ ...r, trader: t.wallet }));
-  const smart = [...(recentBuys.get(t.mint) ?? new Map())].filter(([w, ts]) => w !== t.wallet && Date.now() - ts < 15 * 60_000).map(([w]) => names[w] ?? w);
-  const r = screenToken(conn, ai, t.mint, t.wallet, cfg, smart);
-  screenCache.set(t.mint, { at: Date.now(), r });
-  if (screenCache.size > 500) screenCache.delete(screenCache.keys().next().value!);
-  return r;
+engine.screen = (c: Candidate) => {
+  const smart = [...(recentBuys.get(c.mint) ?? new Map())].filter(([, ts]) => Date.now() - ts < 15 * 60_000).map(([w]) => names[w] ?? w);
+  return screenToken(conn, ai, c.mint, c.wallet ?? c.source, cfg, smart);
 };
+engine.priceOf = async (m) => (await tokenPricesSol(conn, [m]))[m] ?? null;
 const watcher = new WalletWatcher(conn);
 
 const activity = new ActivityTracker();
@@ -68,7 +64,7 @@ const EXTRA = `${DATA}/activity.json`;
 if (existsSync(EXTRA)) { const j = JSON.parse(readFileSync(EXTRA, "utf8")); activity.restore(j.activity); samples.restore(j.samples); }
 setInterval(() => writeFileSync(EXTRA, JSON.stringify({ activity: activity.toJSON(), samples: samples.toJSON() })), 60_000);
 
-const STATE = `${DATA}/state-${cfg.mode}.json`;
+const STATE = `${DATA}/agent-${cfg.mode}.json`;
 if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
 const save = () => writeFileSync(STATE, JSON.stringify(engine.toJSON()));
 engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slice(0, 200)); save(); };
@@ -81,23 +77,20 @@ watcher.onTrade = (t, sig) => {
   stats.record(t, sig);
   if (t.side === "buy") {
     const m = recentBuys.get(t.mint) ?? new Map<string, number>();
-    if (!m.has(t.wallet)) screenCache.delete(t.mint); // a new smart buyer changes the buzz score
     m.set(t.wallet, Date.now()); recentBuys.set(t.mint, m);
-    const last = feed.find((f) => f.wallet === t.wallet && f.mint === t.mint && t.ts - f.ts < 10 * 60_000);
-    if (last) { last.n++; last.ts = Math.max(last.ts, t.ts); last.priceSol = t.priceSol; }
-    else { feed.push({ wallet: t.wallet, mint: t.mint, priceSol: t.priceSol, ts: t.ts, n: 1 }); if (feed.length > 100) feed.shift(); }
     if (recentBuys.size > 2000) recentBuys.delete(recentBuys.keys().next().value!);
   }
   activity.record(t.wallet, t.ts, sig);
   samples.add(t.mint, t.ts, t.priceSol);
-  engine.onTraderTrade(t).catch((e) => console.error("[engine]", e));
+  lastSeen[t.wallet] = Math.max(lastSeen[t.wallet] ?? 0, t.ts);
+  // a listed trader buying is one of the agent's signals; the agent still decides on its own
+  if (t.side === "buy") engine.consider({ mint: t.mint, source: "smart", wallet: t.wallet, ts: Date.now() }).catch((e) => console.error("[agent]", e));
 };
 
 function rerank() {
   const top = rankTraders(stats.stats(), cfg.topN);
   // until we have enough history, fall back to the candidate order
-  const ranking = top.length >= cfg.topN ? top : [...top, ...candidates.filter((c) => !top.includes(c))].slice(0, cfg.topN);
-  engine.setRanking(ranking);
+  ranking = top.length >= cfg.topN ? top : [...top, ...candidates.filter((c) => !top.includes(c))].slice(0, cfg.topN);
   console.log("[rank]", ranking.join(", "));
 }
 
@@ -113,41 +106,39 @@ async function main() {
   rerank();
   await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
   setInterval(rerank, 60 * 60 * 1000);
-  setInterval(() => engines.forEach((e) => e.checkIdle(Date.now())), 5 * 1000);
+
+  // Agent scanners: new pump.fun tokens with early momentum, and trending (boosted) tokens.
+  if (env.AGENT_SCAN !== "0") {
+    scanner.start();
+    setInterval(async () => {
+      const due = scanner.due();
+      if (!due.length || engine.blocked()) return;
+      try {
+        const px: Record<string, number> = {};
+        for (let i = 0; i < due.length; i += 100) Object.assign(px, await bondingCurvePrices(conn, due.slice(i, i + 100)));
+        for (const c of scanner.evaluate(px, cfg.agentMinMomentumPct)) await engine.consider(c);
+      } catch (e) { console.error("[scan]", (e as Error).message); }
+    }, 20_000);
+    setInterval(async () => {
+      if (engine.blocked()) return;
+      for (const m of (await trendingTokens()).slice(0, 10)) await engine.consider({ mint: m, source: "trending", ts: Date.now() }).catch(() => false);
+    }, 60_000);
+  }
 
   // stop-loss / take-profit loop
   setInterval(async () => {
     const lots = stats.openLots().slice(0, 30).map((l) => l.mint);
-    const mints = [...new Set([...engines.flatMap((e) => e.openPositions.map((p) => p.mint)), ...lots])];
+    const mints = [...new Set([...engine.openPositions.map((p) => p.mint), ...lots])];
     if (!mints.length) return;
     try {
       const px = await tokenPricesSol(conn, mints);
-      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); traderPx.set(m, p); for (const e of engines) await e.onPrice(m, p, Date.now()); }
-      for (const e of engines) await e.checkTimeouts(Date.now(), px);
+      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); traderPx.set(m, p); await engine.onPrice(m, p, Date.now()); }
+      await engine.checkTimeouts(Date.now(), px);
     } catch (e) { console.error("[prices]", (e as Error).message); }
   }, 5000);
 
-  // Exit detection: if the copied trader's balance of a token we hold drops to zero, they sold
-  // (maybe through a route or wallet transfer we did not parse) -> we sell too.
-  setInterval(async () => {
-    const pairs = new Map<string, { trader: string; mint: string }>();
-    for (const e of engines) for (const p of e.openPositions) pairs.set(p.trader + "|" + p.mint, p);
-    for (const { trader, mint } of pairs.values()) {
-      try {
-        const r = await conn.getParsedTokenAccountsByOwner(new PublicKey(trader), { mint: new PublicKey(mint) });
-        const bal = r.value.reduce((s, a) => s + ((a.account.data as any).parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
-        for (const e of engines) {
-          const p = e.openPositions.find((x) => x.mint === mint && x.trader === trader);
-          if (!p) continue;
-          if (bal > 1) e.markTraderHolding(mint);
-          else if (p.traderSeenHolding) await e.traderExited(mint, Date.now()); // never seen holding: other wallet/route, rely on stop-loss + max hold
-        }
-      } catch (e) { console.error("[exit-check]", (e as Error).message); }
-    }
-  }, 20_000);
-
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
-    "GET /api/state": () => engine.state,
+    "GET /api/state": () => ({ ...engine.state, ranking, lastSeen, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
     "GET /api/names": () => names,
     "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.label, checks: engine.checks.slice(0, 50) }),
     "GET /api/activity": () => activity.summary(candidates),
@@ -172,22 +163,11 @@ async function main() {
       return {
         since: compareSince, mode: cfg.mode, entryEur: cfg.entryEur,
         traders: traderSummary(stats.closedTrades, compareSince, cfg.entryEur),
-        ai: { ...summarize(engine.history, st.openPositions, compareSince), activeTrader: st.activeTrader, paused: st.paused, enabled: st.enabled },
+        ai: { ...summarize(engine.history, st.openPositions, compareSince), paused: st.paused, enabled: st.enabled },
         aiModel: ai.enabled && cfg.aiReview ? ai.label : null,
       };
     },
     "POST /api/compare/reset": () => { compareSince = Date.now(); writeFileSync(COMPARE, JSON.stringify({ since: compareSince })); return { since: compareSince }; },
-    // Traders' latest buys, and what our agent did with each one.
-    "GET /api/feed": () => {
-      const st = engine.state;
-      return [...feed].sort((a, b) => b.ts - a.ts).slice(0, 20).map((f) => {
-        const chk = engine.checks.find((c) => c.mint === f.mint);
-        const copied = engine.openPositions.some((p) => p.mint === f.mint && p.trader === f.wallet)
-          || engine.history.some((h) => h.mint === f.mint && h.trader === f.wallet);
-        const status = copied ? "copied" : chk?.decision === "skip" ? "rejected" : f.wallet === st.activeTrader ? "seen" : "not_followed";
-        return { ...f, symbol: chk?.info?.symbol ?? null, status, why: status === "rejected" ? chk!.why : null };
-      });
-    },
     // Trades the traders have open right now, with live P/L scaled to our entry size.
     "GET /api/trader-open": () => stats.openLots().slice(0, 30).map((l) => {
       const now = traderPx.get(l.mint) ?? null;
@@ -209,7 +189,7 @@ async function main() {
     "POST /api/start": () => { engine.enabled = true; engine.tradesTaken = 0; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
     "POST /api/config": (b) => {
-      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes", "tradeLimit"] as const;
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes", "tradeLimit", "agentTakeProfitPct", "agentStopLossPct", "agentMaxHoldMinutes", "agentMinMomentumPct", "agentScreensPerMin"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
       if (patch.takeProfitPct === 0) patch.takeProfitPct = null; // 0 in the app = off
