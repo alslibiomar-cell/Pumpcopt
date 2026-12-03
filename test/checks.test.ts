@@ -122,7 +122,7 @@ test("metadata: decodes name/symbol/uri and reads X/Telegram links from the URI"
 });
 
 test("checks list shows each token once, with how many buys were screened", async () => {
-  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
   const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
   e.setRanking(["A", "B"]);
   e.screen = async (t) => ({ mint: t.mint, trader: t.wallet, at: 0, safety: 90, buzz: 0, safetyNotes: [], buzzNotes: [], info: {}, decision: "skip", why: "x" });

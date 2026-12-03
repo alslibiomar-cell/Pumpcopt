@@ -2,11 +2,11 @@ import type { Config } from "./types.ts";
 
 export const defaultConfig: Config = {
   mode: "simulation",
-  entryEur: 50,
+  entryEur: 10,
   maxConsecutiveLosses: 2,
   idleSwitchSeconds: 20,
   maxHoldMinutes: 0,
-  tradeLimit: 3,
+  tradeLimit: 0,
   minSafetyScore: 60,
   minBuzzScore: 15,
   aiReview: 1,
@@ -17,11 +17,12 @@ export const defaultConfig: Config = {
   slippagePct: 0.03,
   feePct: 0.01,
   topN: 10,
-  agentTakeProfitPct: 0.15,
-  agentStopLossPct: 0.1,
+  agentTakeProfitPct: 0.1,
+  agentStopLossPct: 0.5,
   agentMaxHoldMinutes: 30,
   agentMinMomentumPct: 50,
   agentScreensPerMin: 6,
+  copyMaxOpenPositions: 10,
 };
 
 /** Refuse to run on mainnet unless the owner explicitly opts in. */

@@ -7,7 +7,7 @@ import { defaultConfig } from "../src/config.ts";
 
 const T = Date.parse("2026-12-02T12:00:00Z");
 const mk = (over = {}, price = 1, decision: "copy" | "skip" = "copy") => {
-  const c = { ...defaultConfig, slippagePct: 0, feePct: 0, tradeLimit: 0, ...over };
+  const c = { ...defaultConfig, entryEur: 50, agentTakeProfitPct: 0.15, agentStopLossPct: 0.1, slippagePct: 0, feePct: 0, tradeLimit: 0, ...over };
   const a = new AgentEngine(c, new SimExecutor(c), new FixedPrice(100));
   a.priceOf = async () => price;
   a.screen = async (cand) => ({ mint: cand.mint, trader: cand.source, at: cand.ts, safety: 90, buzz: 40, safetyNotes: [], buzzNotes: [], info: {}, decision, why: decision === "skip" ? "bad" : "ok" });
@@ -76,4 +76,48 @@ test("agent state survives a restart", async () => {
   await a.consider({ mint: "m1", source: "smart", wallet: "W", ts: T });
   const b = mk(); b.restore(JSON.parse(JSON.stringify(a.toJSON())));
   assert.equal(b.openPositions[0].trader, "W"); assert.equal(b.tradesTaken, 1);
+});
+
+import { CopyEngine } from "../src/engine.ts";
+
+test("copy-all: every listed trader is copied, up to 10, exits only with the trader", async () => {
+  const c = { ...defaultConfig, slippagePct: 0, feePct: 0, entryEur: 10, stopLossPct: 0.3, takeProfitPct: 0.1, maxHoldMinutes: 5 };
+  const e = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
+  e.copyAll = true;
+  const ws = Array.from({ length: 12 }, (_, i) => "W" + i);
+  e.setRanking(ws.slice(0, 10));
+  for (const w of ws) await e.onTraderTrade({ wallet: w, mint: "m" + w, side: "buy", priceSol: 1, ts: T });
+  assert.equal(e.openPositions.length, 10); // W10, W11 not listed
+  assert.equal(e.openPositions[0].costSol, 0.1); // 10 EUR
+  await e.onPrice("mW0", 0.2, T + 1); await e.onPrice("mW1", 5, T + 1); // no stop-loss / take-profit
+  await e.checkTimeouts(T + 3600_000, {});                                // no time limit
+  assert.equal(e.openPositions.length, 10);
+  await e.onTraderTrade({ wallet: "W0", mint: "mW0", side: "sell", priceSol: 0.5, ts: T + 2 });
+  await e.onTraderTrade({ wallet: "W1", mint: "mW0", side: "sell", priceSol: 0.5, ts: T + 2 }); // someone else's sell: ignored
+  assert.equal(e.openPositions.length, 9);
+  for (let i = 0; i < 2; i++) { await e.onTraderTrade({ wallet: "W0", mint: "x" + i, side: "buy", priceSol: 1, ts: T + 3 }); await e.onTraderTrade({ wallet: "W0", mint: "x" + i, side: "sell", priceSol: 0.5, ts: T + 4 }); }
+  assert.equal(e.events.filter((x) => x.type === "switched_trader").length, 0); // no trader switching
+});
+
+test("the two engines never hold the same token; failed sells are retried", async () => {
+  const c = { ...defaultConfig, slippagePct: 0, feePct: 0, tradeLimit: 0 };
+  const a = mk();
+  const e = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
+  e.copyAll = true; e.setRanking(["W"]);
+  e.isTaken = (m) => a.openPositions.some((p) => p.mint === m);
+  a.isTaken = (m) => e.openPositions.some((p) => p.mint === m);
+  await a.consider({ mint: "x", source: "new", ts: T });
+  await e.onTraderTrade({ wallet: "W", mint: "x", side: "buy", priceSol: 1, ts: T });
+  assert.equal(e.openPositions.length, 0);
+  await e.onTraderTrade({ wallet: "W", mint: "y", side: "buy", priceSol: 1, ts: T });
+  assert.equal(await a.consider({ mint: "y", source: "smart", ts: T }), false);
+  // a sell that fails once is retried
+  const ex = new SimExecutor(c); let fail = true;
+  const orig = ex.sell.bind(ex); ex.sell = async (...args: Parameters<typeof orig>) => { if (fail) { fail = false; throw new Error("rpc down"); } return orig(...args); };
+  const e2 = new CopyEngine(c, ex, new FixedPrice(100)); e2.copyAll = true; e2.setRanking(["W"]);
+  await e2.onTraderTrade({ wallet: "W", mint: "z", side: "buy", priceSol: 1, ts: T });
+  await e2.onTraderTrade({ wallet: "W", mint: "z", side: "sell", priceSol: 1.2, ts: T + 1 });
+  assert.equal(e2.openPositions.length, 1); assert.equal(e2.openPositions[0].exitPending, "trader_sold");
+  await e2.retryExits(T + 2, { z: 1.2 });
+  assert.equal(e2.openPositions.length, 0); assert.equal(e2.history[0].reason, "trader_sold");
 });

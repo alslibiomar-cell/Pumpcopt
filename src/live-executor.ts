@@ -51,8 +51,9 @@ export class PumpPortalExecutor implements Executor {
     return { tokens: d.tokens, priceSol: -d.sol / d.tokens };
   }
 
-  async sell(mint: string, tokens: number, _ref: number) {
-    const sig = await this.trade({ action: "sell", mint, amount: tokens, denominatedInSol: "false" });
+  // Only one position per token is ever held (engines never share a token), so a sell is always "everything".
+  async sell(mint: string, _tokens: number, _ref: number) {
+    const sig = await this.trade({ action: "sell", mint, amount: "100%", denominatedInSol: "false" });
     const d = await this.deltas(sig, mint);
     return { solOut: d.sol, priceSol: d.sol / -d.tokens };
   }

@@ -23,6 +23,13 @@ export class CopyEngine {
   paused = false;
   /** When false, no new entries are opened; open positions still follow exits. */
   enabled = true;
+  /**
+   * Copy-all mode: every trader in the ranking is copied at the same time (up to copyMaxOpenPositions),
+   * and a position is closed only when its trader sells. No trader switching, stop-loss, take-profit or time limit.
+   */
+  copyAll = false;
+  /** Tokens another engine holds: never buy them here (one wallet, one position per token). */
+  isTaken?: (mint: string) => boolean;
   /** Trades opened since the last start (for the trial trade limit). */
   tradesTaken = 0;
   onEvent?: (e: EngineEvent) => void;
@@ -41,7 +48,7 @@ export class CopyEngine {
 
   setRanking(wallets: string[]) {
     const current = this.activeTrader;
-    this.ranking = wallets.slice(0, this.cfg.topN);
+    this.ranking = this.copyAll ? [...wallets] : wallets.slice(0, this.cfg.topN);
     const keep = current ? this.ranking.indexOf(current) : -1;
     this.idx = keep >= 0 ? keep : 0;
     if (keep < 0) { this.consecutiveLosses = 0; this.followingSince = 0; }
@@ -151,6 +158,7 @@ export class CopyEngine {
    * A trader dropped after too many losses in a row is skipped for an hour.
    */
   checkIdle(now: number, buyer?: string) {
+    if (this.copyAll) return; // everyone is followed already
     const current = this.activeTrader;
     if (!this.watchingAll(now)) return; // locked on current
     if (buyer && buyer !== current && this.ranking.includes(buyer) && !((this.benched[buyer] ?? 0) > now)) {
@@ -166,12 +174,13 @@ export class CopyEngine {
 
   private async handleBuy(t: TraderTrade) {
     const skip = (reason: string) => this.emit({ type: "skipped", reason, trade: t });
-    if (t.wallet !== this.activeTrader) return; // only follow the active trader
+    if (this.copyAll ? !this.ranking.includes(t.wallet) : t.wallet !== this.activeTrader) return; // only follow the active trader
     if (!this.enabled) return skip("bot stopped");
     if (this.paused) return skip("paused: daily loss limit");
     if (this.positions.has(t.mint) || this.opening.has(t.mint)) return skip("already holding this token");
-    if (this.positions.size + this.opening.size >= this.cfg.maxOpenPositions) return skip("max open positions");
-    if (this.cfg.tradeLimit > 0 && this.tradesTaken + this.opening.size >= this.cfg.tradeLimit) return skip("trade limit reached");
+    if (this.isTaken?.(t.mint)) return skip("held by the other engine");
+    if (this.positions.size + this.opening.size >= (this.copyAll ? this.cfg.copyMaxOpenPositions : this.cfg.maxOpenPositions)) return skip("max open positions");
+    if (!this.copyAll && this.cfg.tradeLimit > 0 && this.tradesTaken + this.opening.size >= this.cfg.tradeLimit) return skip("trade limit reached");
     this.opening.add(t.mint);
     try { await this.openPosition(t); } finally { this.opening.delete(t.mint); }
   }
@@ -219,6 +228,7 @@ export class CopyEngine {
     if (!p) return;
     p.lastPriceSol = priceSol; p.lastPriceAt = ts;
     const change = priceSol / p.entryPriceSol - 1;
+    if (this.copyAll) return; // copies only exit with their trader
     if (this.cfg.stopLossPct > 0 && change <= -this.cfg.stopLossPct) await this.close(p, priceSol, "stop_loss", ts);
     else if (this.cfg.takeProfitPct && change >= this.cfg.takeProfitPct) await this.close(p, priceSol, "take_profit", ts);
   }
@@ -226,7 +236,7 @@ export class CopyEngine {
   /** Periodic safety net: max holding time. */
   async checkTimeouts(now: number, prices: Record<string, number>) {
     const limit = (this.cfg.maxHoldMinutes ?? 0) * 60_000;
-    if (!limit) return;
+    if (!limit || this.copyAll) return;
     for (const p of this.openPositions)
       if (now - p.openedAt >= limit) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, "max_hold", now);
   }
@@ -235,6 +245,12 @@ export class CopyEngine {
   async traderExited(mint: string, ts: number, priceSol?: number) {
     const p = this.positions.get(mint);
     if (p) await this.close(p, priceSol ?? p.lastPriceSol ?? p.entryPriceSol, "trader_exited", ts);
+  }
+
+  /** Retry sells that failed (network, RPC, slippage). */
+  async retryExits(ts: number, prices: Record<string, number>) {
+    for (const p of this.openPositions)
+      if (p.exitPending) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, p.exitPending as ClosedTrade["reason"], ts);
   }
 
   markTraderHolding(mint: string) { const p = this.positions.get(mint); if (p) p.traderSeenHolding = true; }
@@ -250,6 +266,7 @@ export class CopyEngine {
     try { fill = await this.exec.sell(p.mint, p.tokens, refPriceSol); }
     catch (err) {
       this.closing.delete(p.mint);
+      p.exitPending = reason;
       this.emit({ type: "skipped", reason: `sell failed, will retry: ${(err as Error).message}`, trade: { wallet: p.trader, mint: p.mint, side: "sell", priceSol: refPriceSol, ts } });
       return;
     }
@@ -264,7 +281,7 @@ export class CopyEngine {
     this.dayPnlEur += trade.pnlEur;
     this.emit({ type: "closed", trade });
 
-    if (p.trader === this.activeTrader) {
+    if (!this.copyAll && p.trader === this.activeTrader) {
       if (pnlSol < 0) this.consecutiveLosses++;
       else this.consecutiveLosses = 0;
       if (this.consecutiveLosses >= this.cfg.maxConsecutiveLosses) this.switchTrader(`${this.consecutiveLosses} losses in a row`, ts);

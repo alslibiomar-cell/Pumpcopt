@@ -5,7 +5,7 @@ import { SimExecutor, FixedPrice } from "../src/sim.ts";
 import { defaultConfig, assertSafeMode } from "../src/config.ts";
 import { rankTraders } from "../src/ranking.ts";
 
-const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, tradeLimit: 0 };
+const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, tradeLimit: 0 };
 const mk = (over = {}) => {
   const c = { ...cfg, ...over };
   const e = new CopyEngine(c, new SimExecutor(cfg), new FixedPrice(125));

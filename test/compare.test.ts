@@ -6,7 +6,7 @@ import { defaultConfig } from "../src/config.ts";
 import { StatsTracker } from "../src/stats.ts";
 import { summarize, traderSummary } from "../src/compare.ts";
 
-const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, stopLossPct: null, dailyLossLimitEur: 1e9 };
+const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, stopLossPct: null, dailyLossLimitEur: 1e9 };
 let ts = 1_000_000;
 const buy = (mint: string, priceSol: number) => ({ wallet: "A", mint, side: "buy" as const, priceSol, ts: ts++ });
 const sell = (mint: string, priceSol: number) => ({ wallet: "A", mint, side: "sell" as const, priceSol, ts: ts++ });

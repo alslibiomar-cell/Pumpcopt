@@ -46,6 +46,18 @@ addEventListener("hashchange", show);
 // ---------- views ----------
 const reasons = { trader_sold: "باع المتداول", trader_exited: "خرج المتداول", stop_loss: "وقف خسارة", take_profit: "جني ربح", max_hold: "انتهت المدة القصوى", manual: "يدوي" };
 
+function posRow(p) {
+    const usd = p.solUsdAtEntry || 0, has = p.pnlEurNow != null;
+    const pct = has ? `\u2066${p.pnlPctNow >= 0 ? "+" : ""}${p.pnlPctNow.toFixed(1)}%\u2069` : "";
+    return `<div class="tap" data-open="${p.id}" style="padding:10px 0;border-bottom:1px solid var(--line)">
+      <div class="row" style="border:0;padding:0"><b>${esc(short(p.mint))}</b>
+        <b class="${has ? cls(p.pnlEurNow) : "muted"}" style="font-size:18px">${has ? `${p.pnlEurNow >= 0 ? "▲" : "▼"} ${eur(p.pnlEurNow)}` : "—"}</b></div>
+      <div class="row" style="border:0;padding:2px 0"><span class="muted">${esc(srcTxt(p))} · ${hm(p.openedAt)}</span>
+        <span class="${has ? cls(p.pnlEurNow) : "muted"}">${has ? (p.pnlEurNow >= 0 ? "ربح " : "خسارة ") + pct : "بانتظار السعر"}</span></div>
+      <div class="row" style="border:0;padding:0"><span class="muted">الدخول ${usd ? fmtP(p.entryPriceSol * usd) : p.entryPriceSol.toPrecision(3) + " SOL"} · الآن ${p.lastPriceSol ? (usd ? fmtP(p.lastPriceSol * usd) : p.lastPriceSol.toPrecision(3) + " SOL") : "—"}</span>
+        <span class="muted">${p.costEur.toFixed(0)} € · الشارت ←</span></div></div>`;
+}
+
 function renderHome() {
   const s = S.state; if (!s) return;
   $("mode").textContent = s.config.mode === "mainnet" ? "أموال حقيقية" : "محاكاة";
@@ -57,23 +69,13 @@ function renderHome() {
     : done ? `انتهت التجربة: ${lim} من ${lim} صفقات ✓` : lim ? `يعمل ✓ · صفقة ${s.tradesTaken} من ${lim}` : "يعمل ✓";
   $("active").textContent = s.blocked ? `⏸ ${s.blocked}` : `🔍 يبحث بنفسه عن فرص${s.scanner?.connected ? ` · شاهد ${s.scanner.seen} توكن جديد` : ""}`;
   $("scanned").innerHTML = (s.scanned || []).slice(0, 8).map((x) => `<div class="row"><span><bdi dir="ltr">${esc(short(x.mint))}</bdi> <span class="muted">· ${esc(srcTxt(x))}</span></span><span class="muted" style="font-size:12px;text-align:left">${esc(x.result)}</span></div>`).join("") || `<div class="muted">لم يفحص شيئاً بعد</div>`;
-  $("toggle").textContent = s.enabled ? "إيقاف البوت" : "تشغيل البوت";
+  $("toggle").textContent = s.enabled ? "إيقاف Claude" : "تشغيل Claude";
   $("toggle").className = s.enabled ? "danger" : "primary";
-  $("closeAll").classList.toggle("hidden", !s.openPositions.length);
+  $("closeAll").classList.toggle("hidden", !s.openPositions.length && !s.copy?.openPositions?.length);
   $("openTitle").textContent = `الصفقات المفتوحة (${s.openPositions.length} من ${s.config.maxOpenPositions})`;
   $("openPnl").textContent = s.openPositions.length ? eur(s.openPnlEur || 0) : "—";
   $("openPnl").className = s.openPositions.length ? cls(s.openPnlEur || 0) : "";
-  $("open").innerHTML = s.openPositions.length ? s.openPositions.map((p) => {
-    const usd = p.solUsdAtEntry || 0, has = p.pnlEurNow != null;
-    const pct = has ? `\u2066${p.pnlPctNow >= 0 ? "+" : ""}${p.pnlPctNow.toFixed(1)}%\u2069` : "";
-    return `<div class="tap" data-open="${p.id}" style="padding:10px 0;border-bottom:1px solid var(--line)">
-      <div class="row" style="border:0;padding:0"><b>${esc(short(p.mint))}</b>
-        <b class="${has ? cls(p.pnlEurNow) : "muted"}" style="font-size:18px">${has ? `${p.pnlEurNow >= 0 ? "▲" : "▼"} ${eur(p.pnlEurNow)}` : "—"}</b></div>
-      <div class="row" style="border:0;padding:2px 0"><span class="muted">${esc(srcTxt(p))} · ${hm(p.openedAt)}</span>
-        <span class="${has ? cls(p.pnlEurNow) : "muted"}">${has ? (p.pnlEurNow >= 0 ? "ربح " : "خسارة ") + pct : "بانتظار السعر"}</span></div>
-      <div class="row" style="border:0;padding:0"><span class="muted">الدخول ${usd ? fmtP(p.entryPriceSol * usd) : p.entryPriceSol.toPrecision(3) + " SOL"} · الآن ${p.lastPriceSol ? (usd ? fmtP(p.lastPriceSol * usd) : p.lastPriceSol.toPrecision(3) + " SOL") : "—"}</span>
-        <span class="muted">${p.costEur.toFixed(0)} € · الشارت ←</span></div></div>`;
-  }).join("")
+  $("open").innerHTML = s.openPositions.length ? s.openPositions.map(posRow).join("")
     : `<div class="muted">لا توجد صفقات مفتوحة</div>`;
   for (const r of $("open").querySelectorAll("[data-open]")) r.onclick = () => openTrade(s.openPositions.find((p) => p.id == r.dataset.open), "#home");
 }
@@ -103,19 +105,16 @@ const pctTxt = (v) => (v == null ? "—" : `\u2066${Math.round(v * 100)}%\u2069`
 const eurTxt = (v) => (v == null ? "—" : eur(v));
 const sinceTxt = (t) => new Date(t).toLocaleString("ar", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-async function renderFeed() {
-  const f = await api("GET", "/api/trader-open");
-  if (!S.solUsd) S.solUsd = (await api("GET", "/api/wallet").catch(() => ({}))).solUsd;
-  const usd = S.solUsd || 0, px = (v) => (v == null ? "—" : usd ? fmtP(v * usd) : v.toPrecision(3) + " SOL");
-  $("feed").innerHTML = f.length ? f.map((x) => {
-    const has = x.pnlEur != null;
-    return `<div style="padding:9px 0;border-bottom:1px dashed #1a233099">
-      <div class="row" style="border:0;padding:0"><b><bdi dir="ltr">${esc(x.symbol ? "$" + x.symbol : short(x.mint))}</bdi>${x.copied ? ` <span class="badge b-good">🤖 معنا</span>` : ""}</b>
-        <b class="${has ? cls(x.pnlEur) : "muted"}" style="font-size:19px">${has ? `${x.pnlEur >= 0 ? "▲" : "▼"} ${eur(x.pnlEur)}` : "—"}</b></div>
-      <div class="row" style="border:0;padding:1px 0"><span class="muted"><bdi>${esc(label(x.wallet))}</bdi> · ${hm(x.openedAt)}${x.buys > 1 ? ` · <bdi dir="ltr">×${x.buys}</bdi>` : ""}</span>
-        <span class="${has ? cls(x.pnlPct) : "muted"}">${has ? `\u2066${x.pnlPct >= 0 ? "+" : ""}${x.pnlPct.toFixed(1)}%\u2069` : "بانتظار السعر"}</span></div>
-      <div class="muted" style="font-size:13px">الدخول ${px(x.entryPriceSol)} · الآن ${px(x.priceSol)}</div></div>`;
-  }).join("") : `<div class="muted">لا توجد صفقات مفتوحة للمتداولين الآن.</div>`;
+function renderCopy() {
+  const c = S.state?.copy; if (!c) return;
+  const tot = c.totalPnlEur || 0, open = c.openPnlEur || 0;
+  $("copyTotal").textContent = eur(tot); $("copyTotal").className = `big ${cls(tot)}`;
+  $("copyStatus").textContent = c.paused ? "متوقف اليوم (حد الخسارة)" : c.enabled ? "ينسخ الكل ✓" : "متوقف";
+  $("copyTitle").textContent = `صفقات النسخ المفتوحة (${c.openPositions.length} من ${c.config.copyMaxOpenPositions})${c.openPositions.length ? " · " + eur(open) : ""}`;
+  $("feed").innerHTML = c.openPositions.length ? c.openPositions.map(posRow).join("") : `<div class="muted">لا توجد صفقات نسخ مفتوحة. ينسخ أي متداول من العشرة لحظة ما يشتري.</div>`;
+  for (const r of $("feed").querySelectorAll("[data-open]")) r.onclick = () => openTrade(c.openPositions.find((p) => p.id == r.dataset.open), "#home");
+  $("copyToggle").textContent = c.enabled ? "إيقاف النسخ" : "تشغيل النسخ";
+  $("copyToggle").className = c.enabled ? "danger" : "primary";
 }
 
 async function renderRecent() {
@@ -322,7 +321,8 @@ const RULES = [
   ["agentStopLossPct", "وقف الخسارة (%، 0 = إيقاف)", 5, 0, 90, 100],
   ["agentMaxHoldMinutes", "أقصى مدة للصفقة (دقيقة، 0 = بلا حد)", 5, 0, 1440, 1],
   ["tradeLimit", "تجربة: عدد الصفقات ثم يتوقف (0 = بلا حد)", 1, 0, 100, 1],
-  ["maxOpenPositions", "أقصى صفقات مفتوحة", 1, 1, 10, 1],
+  ["maxOpenPositions", "🤖 أقصى صفقات Claude المفتوحة", 1, 1, 10, 1],
+  ["copyMaxOpenPositions", "👥 أقصى صفقات النسخ المفتوحة", 1, 0, 30, 1],
   ["agentMinMomentumPct", "🚀 التوكن الجديد يجب أن يرتفع (%) قبل الشراء", 10, 0, 1000, 1],
   ["minSafetyScore", "🛡 أقل درجة أمان (0 = إيقاف)", 10, 0, 100, 1],
   ["minBuzzScore", "📣 أقل درجة انتشار (0 = إيقاف)", 5, 0, 100, 1],
@@ -361,7 +361,7 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
     if (!Object.keys(S.names).length) S.names = await api("GET", "/api/names");
     S.state = await api("GET", "/api/state");
     renderHome();
-    if (view === "home") await Promise.all([renderFeed(), renderRecent()]);
+    if (view === "home") { renderCopy(); await renderRecent(); }
     if (view === "compare") await renderCompare();
     if (view === "traders") await Promise.all([renderTraders(), renderChecks()]);
     if (view === "history") await renderHistory();
@@ -373,7 +373,16 @@ async function refresh(view = (location.hash || "#home").slice(1)) {
 
 // ---------- actions ----------
 async function act(f, ok) { try { await f(); if (ok) toast(ok); await refresh(); } catch (e) { toast(e.message); } }
-$("toggle").onclick = () => act(() => api("POST", S.state?.enabled ? "/api/stop" : "/api/start"));
+$("copyToggle").onclick = () => {
+  const on = S.state?.copy?.enabled;
+  if (!on && S.state?.config?.mode === "mainnet" && !confirm("تشغيل النسخ بأموال حقيقية؟ كل صفقة " + S.state.config.entryEur + " €.")) return;
+  act(() => api("POST", on ? "/api/copy/stop" : "/api/copy/start"));
+};
+$("toggle").onclick = () => {
+  const on = S.state?.enabled;
+  if (!on && S.state?.config?.mode === "mainnet" && !confirm("تشغيل Claude Smart Trader بأموال حقيقية؟ كل صفقة " + S.state.config.entryEur + " €.")) return;
+  act(() => api("POST", on ? "/api/stop" : "/api/start"));
+};
 $("cmpReset").onclick = () => confirm("بدء المقارنة من الآن؟ الأرقام السابقة لن تُحسب في المقارنة (السجل نفسه يبقى).") && act(() => api("POST", "/api/compare/reset"), "بدأت مقارنة جديدة");
 $("closeAll").onclick = () => confirm("بيع كل الصفقات المفتوحة الآن؟") && act(() => api("POST", "/api/close-all"), "تم البيع");
 $("saveToken").onclick = () => { S.token = $("token").value.trim(); localStorage.setItem("token", S.token); S.names = {}; act(async () => {}, "تم الحفظ"); };

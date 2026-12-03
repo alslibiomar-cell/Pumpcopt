@@ -41,7 +41,7 @@ test("local candles: 1-minute OHLC in USD", () => {
 });
 
 test("positions keep entry details for the chart", async () => {
-  const cfg = { ...defaultConfig, slippagePct: 0.03, feePct: 0, idleSwitchSeconds: 0 };
+  const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0.03, feePct: 0, idleSwitchSeconds: 0 };
   const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
   e.setRanking(["A", "B"]);
   await e.onTraderTrade({ wallet: "A", mint: "m", side: "buy", priceSol: 1, ts: Date.now() });
@@ -54,7 +54,7 @@ test("positions keep entry details for the chart", async () => {
 });
 
 test("open positions show live profit/loss", async () => {
-  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
   const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
   e.setRanking(["A", "B"]);
   await e.onTraderTrade({ wallet: "A", mint: "m", side: "buy", priceSol: 1, ts: Date.now() });
@@ -67,7 +67,7 @@ test("open positions show live profit/loss", async () => {
 });
 
 test("AI trader: a failed screen skips the copy, a passed one opens it with the scores", async () => {
-  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
   const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
   e.setRanking(["A", "B"]);
   e.screen = async (t) => ({ mint: t.mint, trader: t.wallet, at: 0, safety: t.mint === "bad" ? 20 : 90, buzz: 50,

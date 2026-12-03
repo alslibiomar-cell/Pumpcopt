@@ -24,6 +24,8 @@ export interface Config {
   agentMaxHoldMinutes: number;  // sell after this long (0 = off)
   agentMinMomentumPct: number;  // new token must be up this much since launch to be considered
   agentScreensPerMin: number;   // max token checks per minute (protects the free AI quota)
+  // Copy-all mode: copy every listed trader at once, exit only when they sell.
+  copyMaxOpenPositions: number;
 }
 
 export interface TraderStats {
@@ -53,6 +55,7 @@ export interface Position {
   entryPriceSol: number;
   openedAt: number;
   source?: "new" | "trending" | "smart"; // independent agent: where the idea came from
+  exitPending?: string;     // a sell failed: retried until it goes through (reason)
   traderPriceSol?: number;  // what the copied trader paid, to compare with our fill
   solEurAtEntry?: number;
   solUsdAtEntry?: number;

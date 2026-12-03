@@ -2,6 +2,7 @@
 import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { AgentEngine, type Candidate } from "./agent.ts";
+import { CopyEngine } from "./engine.ts";
 import { NewTokenScanner, trendingTokens } from "./scanners.ts";
 import { defaultConfig, assertSafeMode } from "./config.ts";
 import { SimExecutor, CoinGeckoPrice, FixedPrice } from "./sim.ts";
@@ -43,6 +44,11 @@ const solEur = env.FIXED_SOL_EUR ? new FixedPrice(Number(env.FIXED_SOL_EUR)) : n
 const exec = cfg.mode === "mainnet" ? new PumpPortalExecutor(conn, bot) : new SimExecutor(cfg);
 // Our agent trades on its own; the listed traders are only watched (for the comparison and as a "smart money" signal).
 const engine = new AgentEngine(cfg, exec, solEur);
+// Copy-all: every listed trader is copied at once; each copy exits only when its trader sells.
+const copy = new CopyEngine(cfg, exec, solEur);
+copy.copyAll = true;
+copy.isTaken = (m) => engine.openPositions.some((p) => p.mint === m);
+engine.isTaken = (m) => copy.openPositions.some((p) => p.mint === m);
 let ranking: string[] = [];
 let watchingLive = false; // true once every listed wallet has a live subscription
 const lastSeen: Record<string, number> = {};
@@ -69,6 +75,16 @@ const STATE = `${DATA}/agent-${cfg.mode}.json`;
 if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
 const save = () => writeFileSync(STATE, JSON.stringify(engine.toJSON()));
 engine.onEvent = (e) => { console.log("[engine]", e.type, JSON.stringify(e).slice(0, 200)); save(); };
+cfg.topN = Math.max(cfg.topN, candidates.length); // older saved settings had 5
+const COPY_STATE = `${DATA}/copy-${cfg.mode}.json`;
+if (existsSync(COPY_STATE)) { const { config: _c, ...j } = JSON.parse(readFileSync(COPY_STATE, "utf8")); copy.restore(j as any); } // rules come from the agent file
+const saveCopy = () => writeFileSync(COPY_STATE, JSON.stringify(copy.toJSON()));
+copy.onEvent = (e) => { if (e.type !== "skipped") console.log("[copy]", e.type, JSON.stringify(e).slice(0, 200)); saveCopy(); };
+// Real money never starts by itself: on a fresh mainnet install both stay stopped until "start" in the app.
+if (cfg.mode === "mainnet") {
+  if (!existsSync(STATE)) engine.enabled = false;
+  if (!existsSync(COPY_STATE)) copy.enabled = false;
+}
 
 const COMPARE = `${DATA}/compare.json`;
 let compareSince = existsSync(COMPARE) ? JSON.parse(readFileSync(COMPARE, "utf8")).since : Date.now();
@@ -85,6 +101,7 @@ watcher.onTrade = (t, sig) => {
   samples.add(t.mint, t.ts, t.priceSol);
   lastSeen[t.wallet] = Math.max(lastSeen[t.wallet] ?? 0, t.ts);
   // a listed trader buying is one of the agent's signals; the agent still decides on its own
+  copy.onTraderTrade(t).catch((e) => console.error("[copy]", e));
   if (t.side === "buy") engine.consider({ mint: t.mint, source: "smart", wallet: t.wallet, ts: Date.now() }).catch((e) => console.error("[agent]", e));
 };
 
@@ -92,6 +109,7 @@ function rerank() {
   const top = rankTraders(stats.stats(), cfg.topN);
   // until we have enough history, fall back to the candidate order
   ranking = top.length >= cfg.topN ? top : [...top, ...candidates.filter((c) => !top.includes(c))].slice(0, cfg.topN);
+  copy.setRanking(candidates); // copy-all follows every listed wallet, whatever the ranking
   console.log("[rank]", ranking.join(", "));
 }
 
@@ -100,6 +118,19 @@ async function main() {
   if (!candidates.length) console.warn("[boot] candidates.json is empty: add trader wallets to copy");
   rerank(); // candidate order until the backfill has run
   setInterval(rerank, 60 * 60 * 1000);
+
+  // Copies follow their trader out even when the sell went through a route we did not parse:
+  // once we have seen the trader holding the token, a zero balance means they sold.
+  setInterval(async () => {
+    for (const p of copy.openPositions) {
+      try {
+        const r = await conn.getParsedTokenAccountsByOwner(new PublicKey(p.trader), { mint: new PublicKey(p.mint) });
+        const bal = r.value.reduce((s, a) => s + ((a.account.data as any).parsed?.info?.tokenAmount?.uiAmount ?? 0), 0);
+        if (bal > 1) copy.markTraderHolding(p.mint);
+        else if (p.traderSeenHolding) await copy.traderExited(p.mint, Date.now());
+      } catch (e) { console.error("[exit-check]", (e as Error).message); }
+    }
+  }, 20_000);
 
   // Agent scanners: new pump.fun tokens with early momentum, and trending (boosted) tokens.
   if (env.AGENT_SCAN !== "0") {
@@ -122,17 +153,18 @@ async function main() {
   // stop-loss / take-profit loop
   setInterval(async () => {
     const lots = stats.openLots().slice(0, 30).map((l) => l.mint);
-    const mints = [...new Set([...engine.openPositions.map((p) => p.mint), ...lots])];
+    const mints = [...new Set([...engine.openPositions.map((p) => p.mint), ...copy.openPositions.map((p) => p.mint), ...lots])];
     if (!mints.length) return;
     try {
       const px = await tokenPricesSol(conn, mints);
-      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); traderPx.set(m, p); await engine.onPrice(m, p, Date.now()); }
+      for (const [m, p] of Object.entries(px)) { samples.add(m, Date.now(), p); traderPx.set(m, p); await engine.onPrice(m, p, Date.now()); await copy.onPrice(m, p, Date.now()); }
       await engine.checkTimeouts(Date.now(), px);
+      await engine.retryExits(Date.now(), px); await copy.retryExits(Date.now(), px);
     } catch (e) { console.error("[prices]", (e as Error).message); }
   }, 5000);
 
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
-    "GET /api/state": () => ({ ...engine.state, ranking, lastSeen, watching: watchingLive, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
+    "GET /api/state": () => ({ ...engine.state, copy: copy.state, ranking, lastSeen, watching: watchingLive, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
     "GET /api/names": () => names,
     "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.label, aiError: ai.lastError, checks: engine.checks.slice(0, 50) }),
     "GET /api/activity": () => activity.summary(candidates),
@@ -170,28 +202,30 @@ async function main() {
       return {
         wallet: l.wallet, mint: l.mint, openedAt: l.openedAt, buys: l.buys, entryPriceSol: l.costSol / l.tokens, priceSol: now,
         pnlPct: ratio === null ? null : ratio * 100, pnlEur: ratio === null ? null : ratio * cfg.entryEur,
-        symbol: chk?.info?.symbol ?? null, copied: engine.openPositions.some((p) => p.mint === l.mint),
+        symbol: chk?.info?.symbol ?? null, copied: engine.openPositions.some((p) => p.mint === l.mint) || copy.openPositions.some((p) => p.mint === l.mint),
       };
     }),
-    "GET /api/history": () => engine.history.slice(-200).reverse(),
+    "GET /api/history": () => [...engine.history, ...copy.history].sort((a, b) => a.closedAt - b.closedAt).slice(-200).reverse(),
     "GET /api/events": () => engine.events.slice(-200).reverse(),
     "GET /api/traders": () => stats.stats().sort((a, b) => b.realizedPnlSol7d - a.realizedPnlSol7d),
     "GET /api/wallet": async () => ({
       address: bot.publicKey.toBase58(), owner: owner?.toBase58() ?? null, mode: cfg.mode,
       balanceSol: (await conn.getBalance(bot.publicKey)) / LAMPORTS_PER_SOL, solEur: await solEur.solEur(), solUsd: await solEur.solUsd?.(),
     }),
+    "POST /api/copy/start": () => { copy.enabled = true; saveCopy(); return copy.state; },
+    "POST /api/copy/stop": () => { copy.enabled = false; saveCopy(); return copy.state; },
     "POST /api/start": () => { engine.enabled = true; engine.tradesTaken = 0; save(); return engine.state; },
     "POST /api/stop": () => { engine.enabled = false; save(); return engine.state; },
     "POST /api/config": (b) => {
-      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes", "tradeLimit", "agentTakeProfitPct", "agentStopLossPct", "agentMaxHoldMinutes", "agentMinMomentumPct", "agentScreensPerMin"] as const;
+      const allowed = ["entryEur", "stopLossPct", "takeProfitPct", "maxOpenPositions", "dailyLossLimitEur", "maxConsecutiveLosses", "idleSwitchSeconds", "minSafetyScore", "minBuzzScore", "aiReview", "maxHoldMinutes", "tradeLimit", "agentTakeProfitPct", "agentStopLossPct", "agentMaxHoldMinutes", "agentMinMomentumPct", "agentScreensPerMin", "copyMaxOpenPositions"] as const;
       const patch: Partial<Config> = {};
       for (const k of allowed) if (k in b) (patch as any)[k] = b[k] === null ? null : Number(b[k]);
       if (patch.takeProfitPct === 0) patch.takeProfitPct = null; // 0 in the app = off
       engine.updateConfig(patch); save(); return engine.state;
     },
     "POST /api/close-all": async () => {
-      const px = await tokenPricesSol(conn, engine.openPositions.map((p) => p.mint));
-      await engine.closeAll(Date.now(), px); return engine.state;
+      const px = await tokenPricesSol(conn, [...engine.openPositions, ...copy.openPositions].map((p) => p.mint));
+      await engine.closeAll(Date.now(), px); await copy.closeAll(Date.now(), px); return engine.state;
     },
     // Funds can only ever go back to the owner's own Phantom address.
     "POST /api/withdraw": async (b) => {

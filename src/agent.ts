@@ -20,6 +20,8 @@ export class AgentEngine {
   /** Current price in SOL of a token, for the entry fill. */
   priceOf?: (mint: string) => Promise<number | null>;
   onEvent?: (e: AgentEvent) => void;
+  /** Tokens another engine holds: never buy them here (one wallet, one position per token). */
+  isTaken?: (mint: string) => boolean;
   readonly checks: CheckReport[] = [];
   readonly history: ClosedTrade[] = [];
   readonly events: AgentEvent[] = [];
@@ -67,7 +69,7 @@ export class AgentEngine {
   async consider(c: Candidate): Promise<boolean> {
     this.rollDay(c.ts);
     if (this.blocked()) return false;
-    if (this.positions.has(c.mint) || this.busy.has(c.mint)) return false;
+    if (this.positions.has(c.mint) || this.busy.has(c.mint) || this.isTaken?.(c.mint)) return false;
     if (c.ts - (this.lastLook.get(c.mint) ?? -Infinity) < 2 * 3600_000) return false; // looked at it recently
     // rate limit: protects RPC and the free AI quota; ideas over the limit are dropped, not queued
     this.screenTimes = this.screenTimes.filter((t) => c.ts - t < 60_000);
@@ -129,6 +131,12 @@ export class AgentEngine {
       if (now - p.openedAt >= limit) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, "max_hold", now);
   }
 
+  /** Retry sells that failed (network, RPC, slippage). */
+  async retryExits(ts: number, prices: Record<string, number>) {
+    for (const p of this.openPositions)
+      if (p.exitPending) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, p.exitPending as ClosedTrade["reason"], ts);
+  }
+
   async closeAll(ts: number, prices: Record<string, number>) {
     for (const p of this.openPositions) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, "manual", ts);
   }
@@ -139,7 +147,7 @@ export class AgentEngine {
     this.closing.add(p.mint);
     let fill;
     try { fill = await this.exec.sell(p.mint, p.tokens, ref); }
-    catch { this.closing.delete(p.mint); return; } // retried on the next price tick
+    catch { this.closing.delete(p.mint); p.exitPending = reason; return; } // retried by retryExits
     this.closing.delete(p.mint);
     this.positions.delete(p.mint);
     const solEur = await this.prices.solEur().catch(() => p.solEurAtEntry ?? p.costEur / p.costSol);

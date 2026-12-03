@@ -7,7 +7,7 @@ import { SimExecutor, FixedPrice } from "../src/sim.ts";
 import { defaultConfig } from "../src/config.ts";
 
 const mk = (over = {}) => {
-  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, ...over };
+  const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0, ...over };
   const e = new CopyEngine(cfg, new SimExecutor(cfg), new FixedPrice(100));
   e.setRanking(["A", "B"]);
   return e;
@@ -66,7 +66,7 @@ test("trader exit detected from balance closes our copy", async () => {
 });
 
 test("a price-feed outage while closing does not lose the trade", async () => {
-  const cfg = { ...defaultConfig, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
+  const cfg = { ...defaultConfig, entryEur: 50, slippagePct: 0, feePct: 0, idleSwitchSeconds: 0 };
   let fail = false;
   const feed = { solEur: async () => { if (fail) throw new Error("down"); return 100; }, solUsd: async () => { if (fail) throw new Error("down"); return 108; } };
   const e = new CopyEngine(cfg, new SimExecutor(cfg), feed);
