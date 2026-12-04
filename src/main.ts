@@ -27,7 +27,8 @@ const cfg: Config = { ...defaultConfig, mode: env.MODE === "mainnet" ? "mainnet"
 assertSafeMode(cfg);
 
 const rpc = env.RPC_URL ?? "https://api.mainnet-beta.solana.com";
-const conn = new Connection(rpc, { commitment: "confirmed", wsEndpoint: env.WS_URL });
+// No silent retry storm on 429: our loops already run again a few seconds later.
+const conn = new Connection(rpc, { commitment: "confirmed", wsEndpoint: env.WS_URL, disableRetryOnRateLimit: true });
 const bot = loadOrCreateBotWallet(`${DATA}/bot-wallet.json`, env.BOT_WALLET_PASSPHRASE, env.BOT_WALLET_ENCRYPTED);
 const owner = env.OWNER_WALLET ? new PublicKey(env.OWNER_WALLET) : null; // Phantom address, withdraw target only
 
@@ -277,7 +278,11 @@ async function main() {
     if (env.SKIP_BACKFILL !== "1") {
       for (const w of candidates.filter((c) => stale || !known.has(c))) {
         try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
-        catch (e) { console.error("[backfill]", w, (e as Error).message); }
+        catch (e) {
+          const m = (e as Error).message;
+          console.error("[backfill]", w, m);
+          if (/max usage|429/i.test(m)) { console.error("[backfill] RPC limit reached: skipping history, live trading data still comes from the stream"); break; }
+        }
       }
     }
     rerank();
