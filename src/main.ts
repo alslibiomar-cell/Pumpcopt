@@ -13,6 +13,7 @@ import { rankTraders } from "./ranking.ts";
 import { tokenPricesSol, bondingCurvePrices } from "./prices.ts";
 import { loadOrCreateBotWallet, exportBotWallet } from "./wallet.ts";
 import { startApi } from "./server.ts";
+import { throttledFetch } from "./throttle.ts";
 import { ActivityTracker } from "./activity.ts";
 import { LocalSamples, geckoCandles } from "./candles.ts";
 import { AiReviewer, screenToken } from "./checks.ts";
@@ -28,7 +29,10 @@ assertSafeMode(cfg);
 
 const rpc = env.RPC_URL ?? "https://api.mainnet-beta.solana.com";
 // No silent retry storm on 429: our loops already run again a few seconds later.
-const conn = new Connection(rpc, { commitment: "confirmed", wsEndpoint: env.WS_URL, disableRetryOnRateLimit: true });
+// Every RPC call goes through a per-second limit (RPC_RPS, default 5). History backfill uses its own,
+// slower lane (1 per second) so it never crowds out prices and trades.
+const conn = new Connection(rpc, { commitment: "confirmed", wsEndpoint: env.WS_URL, disableRetryOnRateLimit: true, fetch: throttledFetch(Number(env.RPC_RPS ?? 5)) });
+const slowConn = new Connection(rpc, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: throttledFetch(Number(env.RPC_BACKFILL_RPS ?? 1)) });
 const bot = loadOrCreateBotWallet(`${DATA}/bot-wallet.json`, env.BOT_WALLET_PASSPHRASE, env.BOT_WALLET_ENCRYPTED);
 const owner = env.OWNER_WALLET ? new PublicKey(env.OWNER_WALLET) : null; // Phantom address, withdraw target only
 
@@ -67,6 +71,7 @@ engine.screen = (c: Candidate) => {
 };
 engine.priceOf = async (m) => (await tokenPricesSol(conn, [m]))[m] ?? null;
 const watcher = new WalletWatcher(conn);
+const historyWatcher = new WalletWatcher(slowConn);
 
 const activity = new ActivityTracker();
 const samples = new LocalSamples();
@@ -277,11 +282,11 @@ async function main() {
     const known = new Set(stats.closedTrades.keys());
     if (env.SKIP_BACKFILL !== "1") {
       for (const w of candidates.filter((c) => stale || !known.has(c))) {
-        try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
+        try { for (const { t, sig } of await historyWatcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
         catch (e) {
           const m = (e as Error).message;
           console.error("[backfill]", w, m);
-          if (/max usage|429/i.test(m)) { console.error("[backfill] RPC limit reached: skipping history, live trading data still comes from the stream"); break; }
+          if (/max usage|monthly|quota/i.test(m)) { console.error("[backfill] RPC limit reached: skipping history, live trading data still comes from the stream"); break; }
         }
       }
     }
