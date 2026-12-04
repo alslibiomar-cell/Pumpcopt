@@ -166,14 +166,28 @@ async function renderTraders() {
   const now = Date.now(), win = 24 * 3600_000;
   const watching = !!st.watching;
   $("watchPill").textContent = watching ? "👀 يراقب الكل" : "⏳ يجهّز المراقبة";
+  const wk = await api("GET", "/api/trader-week");
+  const wkOf = (w) => wk.find((x) => x.wallet === w);
+  const cell = (v, c) => `<div class="${c}" style="text-align:center">${v == null ? "—" : eur(v)}</div>`;
+  const line = (title, x) => `<div class="l">${title}${x.trades ? ` <span style="font-size:11px">(${x.trades})</span>` : ""}</div>`
+    + (x.trades ? cell(x.wonEur, "pos") + cell(x.lostEur, "neg") + cell(x.netEur, cls(x.netEur)) : `<div></div><div class="muted" style="text-align:center">لا صفقات</div><div></div>`);
   $("traderList").innerHTML = act.map((a) => {
+    const w = wkOf(a.wallet) || { copying: true, own: { trades: 0 }, ours: { trades: 0 } };
     const status = a.online ? `<span class="pos">متصل الآن</span>` : `<span class="muted">غير متصل${a.lastTrade ? ` · ${ago(a.lastTrade)}` : ""}</span>`;
-    return `<div class="row" style="padding:10px 0">
-      <div><div><span class="dot ${a.online ? "on" : ""}"></span><b>${esc(label(a.wallet))}</b></div>
-        <div class="mono muted tap" data-copy="${esc(a.wallet)}" style="font-size:13px">${esc(a.wallet.slice(0, 6))}…${esc(a.wallet.slice(-6))} ⧉</div>
-        <div style="font-size:13px">${status}</div></div>
-      <span class="badge ${watching ? "b-good" : "b-mid"}">${watching ? "👀 تحت المراقبة" : "⏳ قريباً"}</span></div>`;
+    return `<div style="padding:10px 0;border-bottom:1px dashed #1a233099;${w.copying ? "" : "opacity:.6"}">
+      <div class="row" style="border:0;padding:0">
+        <div><div><span class="dot ${a.online ? "on" : ""}"></span><b>${esc(label(a.wallet))}</b></div>
+          <div class="mono muted tap" data-copy="${esc(a.wallet)}" style="font-size:13px">${esc(a.wallet.slice(0, 6))}…${esc(a.wallet.slice(-6))} ⧉</div>
+          <div style="font-size:13px">${status}</div></div>
+        <div style="text-align:center"><span class="badge ${watching ? "b-good" : "b-mid"}">${watching ? "👀 تحت المراقبة" : "⏳ قريباً"}</span>
+          <button class="${w.copying ? "" : "primary"}" data-tog="${esc(a.wallet)}" data-on="${w.copying ? 0 : 1}" style="padding:7px 10px;font-size:13px;margin-top:6px">${w.copying ? "⏸ إيقاف النسخ" : "▶︎ تشغيل النسخ"}</button></div>
+      </div>
+      <div class="cmp wk" style="margin-top:6px">
+        <div class="h">آخر 7 أيام</div><div class="h">ربح</div><div class="h">خسارة</div><div class="h">الصافي</div>
+        ${line("نسخنا منه", w.ours)}${line("هو بحجم دخولنا", w.own)}</div>
+    </div>`;
   }).join("");
+  for (const b of $("traderList").querySelectorAll("[data-tog]")) b.onclick = () => act(() => api("POST", "/api/trader-toggle", { wallet: b.dataset.tog, on: b.dataset.on === "1" }), b.dataset.on === "1" ? "تم تشغيل النسخ" : "تم إيقاف النسخ لهذا المتداول");
   for (const el of $("traderList").querySelectorAll("[data-copy]")) el.onclick = () => navigator.clipboard.writeText(el.dataset.copy).then(() => toast("تم نسخ العنوان"), () => toast(el.dataset.copy));
   $("activity").innerHTML = act.map((a) => {
     const bars = a.sessions.map((s) => {

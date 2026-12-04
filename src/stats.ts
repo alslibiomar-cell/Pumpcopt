@@ -46,6 +46,18 @@ export class StatsTracker {
     return out.sort((a, b) => b.lastTs - a.lastTs);
   }
 
+  /** Last 7 days per wallet: what they won and lost (per 1 SOL entry, i.e. return fractions). */
+  week(now = Date.now()) {
+    const out: Record<string, { trades: number; wins: number; losses: number; won: number; lost: number }> = {};
+    for (const [wallet, arr] of this.closed) {
+      const r = arr.filter((c) => now - c.ts <= WEEK);
+      const won = r.filter((c) => c.pnlSol > 0), lost = r.filter((c) => c.pnlSol <= 0);
+      out[wallet] = { trades: r.length, wins: won.length, losses: lost.length,
+        won: won.reduce((s, c) => s + c.pnlSol, 0), lost: lost.reduce((s, c) => s + c.pnlSol, 0) };
+    }
+    return out;
+  }
+
   /** Closed round trips per wallet (pnlSol per 1 SOL entry), for the compare page. */
   get closedTrades(): ReadonlyMap<string, Closed[]> { return this.closed; }
 

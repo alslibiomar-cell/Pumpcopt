@@ -212,6 +212,26 @@ async function main() {
       address: bot.publicKey.toBase58(), owner: owner?.toBase58() ?? null, mode: cfg.mode,
       balanceSol: (await conn.getBalance(bot.publicKey)) / LAMPORTS_PER_SOL, solEur: await solEur.solEur(), solUsd: await solEur.solUsd?.(),
     }),
+    // Each trader over the last 7 days: their own results (scaled to our entry) and what copying them made us.
+    "GET /api/trader-week": () => {
+      const week = stats.week(), now = Date.now();
+      return candidates.map((w) => {
+        const own = week[w] ?? { trades: 0, wins: 0, losses: 0, won: 0, lost: 0 };
+        const ours = copy.history.filter((t) => t.trader === w && now - t.closedAt <= 7 * 24 * 3600_000);
+        const won = ours.filter((t) => t.pnlEur > 0), lost = ours.filter((t) => t.pnlEur <= 0);
+        return {
+          wallet: w, copying: !copy.muted.has(w),
+          own: { trades: own.trades, wins: own.wins, losses: own.losses, wonEur: own.won * cfg.entryEur, lostEur: own.lost * cfg.entryEur, netEur: (own.won + own.lost) * cfg.entryEur },
+          ours: { trades: ours.length, wins: won.length, losses: lost.length, wonEur: won.reduce((s, t) => s + t.pnlEur, 0), lostEur: lost.reduce((s, t) => s + t.pnlEur, 0), netEur: ours.reduce((s, t) => s + t.pnlEur, 0) },
+        };
+      });
+    },
+    "POST /api/trader-toggle": (b) => {
+      const w = String(b.wallet ?? "");
+      if (!candidates.includes(w)) throw new Error("unknown trader");
+      if (b.on) copy.muted.delete(w); else copy.muted.add(w);
+      saveCopy(); return { wallet: w, copying: !copy.muted.has(w) };
+    },
     "POST /api/copy/start": () => { copy.enabled = true; saveCopy(); return copy.state; },
     "POST /api/copy/stop": () => { copy.enabled = false; saveCopy(); return copy.state; },
     "POST /api/start": () => { engine.enabled = true; engine.tradesTaken = 0; save(); return engine.state; },

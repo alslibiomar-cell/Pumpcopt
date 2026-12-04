@@ -28,6 +28,8 @@ export class CopyEngine {
    * and a position is closed only when its trader sells. No trader switching, stop-loss, take-profit or time limit.
    */
   copyAll = false;
+  /** Wallets the owner switched off: their buys are not copied (open copies still follow them out). */
+  muted = new Set<string>();
   /** Tokens another engine holds: never buy them here (one wallet, one position per token). */
   isTaken?: (mint: string) => boolean;
   /** Trades opened since the last start (for the trial trade limit). */
@@ -101,7 +103,7 @@ export class CopyEngine {
       positions: this.openPositions, nextId: this.nextId, dayKey: this.dayKey, dayPnlEur: this.dayPnlEur,
       paused: this.paused, enabled: this.enabled, tradesTaken: this.tradesTaken, history: this.history, events: this.events,
       lastSeen: this.lastSeen, followingSince: this.followingSince, benched: this.benched,
-      config: { ...this.cfg }, checks: this.checks.slice(0, 50),
+      config: { ...this.cfg }, checks: this.checks.slice(0, 50), muted: [...this.muted],
     };
   }
 
@@ -110,7 +112,7 @@ export class CopyEngine {
     this.positions = new Map(j.positions.map((p) => [p.mint, p]));
     this.nextId = j.nextId; this.dayKey = j.dayKey; this.dayPnlEur = j.dayPnlEur;
     this.paused = j.paused; this.enabled = j.enabled; this.tradesTaken = j.tradesTaken ?? 0;
-    this.lastSeen = j.lastSeen ?? {}; this.followingSince = j.followingSince ?? 0; this.benched = j.benched ?? {};
+    this.lastSeen = j.lastSeen ?? {}; this.muted = new Set(j.muted ?? []); this.followingSince = j.followingSince ?? 0; this.benched = j.benched ?? {};
     if (j.checks) this.checks.push(...j.checks);
     if (j.config) this.updateConfig(j.config); // keeps rules edited in the app across restarts (never the mode)
     this.history.push(...j.history); this.events.push(...j.events);
@@ -175,6 +177,7 @@ export class CopyEngine {
   private async handleBuy(t: TraderTrade) {
     const skip = (reason: string) => this.emit({ type: "skipped", reason, trade: t });
     if (this.copyAll ? !this.ranking.includes(t.wallet) : t.wallet !== this.activeTrader) return; // only follow the active trader
+    if (this.muted.has(t.wallet)) return skip("trader switched off");
     if (!this.enabled) return skip("bot stopped");
     if (this.paused) return skip("paused: daily loss limit");
     if (this.positions.has(t.mint) || this.opening.has(t.mint)) return skip("already holding this token");

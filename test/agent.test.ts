@@ -121,3 +121,28 @@ test("the two engines never hold the same token; failed sells are retried", asyn
   await e2.retryExits(T + 2, { z: 1.2 });
   assert.equal(e2.openPositions.length, 0); assert.equal(e2.history[0].reason, "trader_sold");
 });
+
+import { StatsTracker } from "../src/stats.ts";
+
+test("7-day per trader: won, lost; a switched-off trader is not copied", async () => {
+  const s = new StatsTracker(), now = Date.now();
+  s.record({ wallet: "A", mint: "a", side: "buy", priceSol: 1, ts: now - 1000 }); s.record({ wallet: "A", mint: "a", side: "sell", priceSol: 1.5, ts: now - 900 });
+  s.record({ wallet: "A", mint: "b", side: "buy", priceSol: 1, ts: now - 800 }); s.record({ wallet: "A", mint: "b", side: "sell", priceSol: 0.8, ts: now - 700 });
+  s.record({ wallet: "A", mint: "c", side: "buy", priceSol: 1, ts: now - 9 * 86400_000 }); s.record({ wallet: "A", mint: "c", side: "sell", priceSol: 3, ts: now - 8 * 86400_000 });
+  const w = s.week(now).A;
+  assert.equal(w.trades, 2); assert.equal(w.wins, 1); assert.equal(w.losses, 1);
+  assert.ok(Math.abs(w.won - 0.5) < 1e-9 && Math.abs(w.lost + 0.2) < 1e-9);
+
+  const c = { ...defaultConfig, slippagePct: 0, feePct: 0 };
+  const e = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100));
+  e.copyAll = true; e.setRanking(["A", "B"]);
+  await e.onTraderTrade({ wallet: "A", mint: "x", side: "buy", priceSol: 1, ts: T });
+  e.muted.add("A");
+  await e.onTraderTrade({ wallet: "A", mint: "y", side: "buy", priceSol: 1, ts: T });
+  await e.onTraderTrade({ wallet: "B", mint: "z", side: "buy", priceSol: 1, ts: T });
+  assert.deepEqual(e.openPositions.map((p) => p.mint).sort(), ["x", "z"]);
+  await e.onTraderTrade({ wallet: "A", mint: "x", side: "sell", priceSol: 1.1, ts: T + 1 }); // still follows A out
+  assert.deepEqual(e.openPositions.map((p) => p.mint), ["z"]);
+  const r = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100)); r.restore(JSON.parse(JSON.stringify(e.toJSON())));
+  assert.ok(r.muted.has("A"));
+});
