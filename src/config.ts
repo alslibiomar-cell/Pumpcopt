@@ -21,7 +21,7 @@ export const defaultConfig: Config = {
   agentStopLossPct: 0.5,
   agentMaxHoldMinutes: 30,
   agentMinMomentumPct: 50,
-  agentScreensPerMin: 6,
+  agentScreensPerMin: 3,
   copyMaxOpenPositions: 10,
 };
 

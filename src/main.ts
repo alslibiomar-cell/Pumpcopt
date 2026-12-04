@@ -3,7 +3,7 @@ import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, se
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { AgentEngine, type Candidate } from "./agent.ts";
 import { CopyEngine } from "./engine.ts";
-import { NewTokenScanner, trendingTokens } from "./scanners.ts";
+import { NewTokenScanner, PumpPortalStream, trendingTokens } from "./scanners.ts";
 import { defaultConfig, assertSafeMode } from "./config.ts";
 import { SimExecutor, CoinGeckoPrice, FixedPrice } from "./sim.ts";
 import { PumpPortalExecutor } from "./live-executor.ts";
@@ -50,9 +50,11 @@ copy.copyAll = true;
 copy.isTaken = (m) => engine.openPositions.some((p) => p.mint === m);
 engine.isTaken = (m) => copy.openPositions.some((p) => p.mint === m);
 let ranking: string[] = [];
-let watchingLive = false; // true once every listed wallet has a live subscription
 const lastSeen: Record<string, number> = {};
 const scanner = new NewTokenScanner();
+// One PumpPortal websocket for new tokens + the traders' trades. The RPC websocket (Helius free plan)
+// rate-limits quickly, so it is only used when WATCH_VIA=rpc.
+const stream = new PumpPortalStream(env.AGENT_SCAN !== "0" ? scanner : undefined);
 const stats = new StatsTracker();
 const ai = new AiReviewer();
 // Recent buys by any wallet on the list, per token ("smart money" signal for the buzz check).
@@ -68,8 +70,12 @@ const watcher = new WalletWatcher(conn);
 const activity = new ActivityTracker();
 const samples = new LocalSamples();
 const EXTRA = `${DATA}/activity.json`;
-if (existsSync(EXTRA)) { const j = JSON.parse(readFileSync(EXTRA, "utf8")); activity.restore(j.activity); samples.restore(j.samples); }
-setInterval(() => writeFileSync(EXTRA, JSON.stringify({ activity: activity.toJSON(), samples: samples.toJSON() })), 60_000);
+let statsSavedAt = 0;
+if (existsSync(EXTRA)) {
+  const j = JSON.parse(readFileSync(EXTRA, "utf8")); activity.restore(j.activity); samples.restore(j.samples);
+  if (j.stats) { stats.restore(j.stats); statsSavedAt = j.savedAt ?? 0; }
+}
+setInterval(() => writeFileSync(EXTRA, JSON.stringify({ activity: activity.toJSON(), samples: samples.toJSON(), stats: stats.toJSON(), savedAt: Date.now() })), 60_000);
 
 const STATE = `${DATA}/agent-${cfg.mode}.json`;
 if (existsSync(STATE)) engine.restore(JSON.parse(readFileSync(STATE, "utf8")));
@@ -90,7 +96,7 @@ const COMPARE = `${DATA}/compare.json`;
 let compareSince = existsSync(COMPARE) ? JSON.parse(readFileSync(COMPARE, "utf8")).since : Date.now();
 writeFileSync(COMPARE, JSON.stringify({ since: compareSince }));
 
-watcher.onTrade = (t, sig) => {
+const onTraderTrade = (t: import("./types.ts").TraderTrade, sig: string) => {
   stats.record(t, sig);
   if (t.side === "buy") {
     const m = recentBuys.get(t.mint) ?? new Map<string, number>();
@@ -104,6 +110,8 @@ watcher.onTrade = (t, sig) => {
   copy.onTraderTrade(t).catch((e) => console.error("[copy]", e));
   if (t.side === "buy") engine.consider({ mint: t.mint, source: "smart", wallet: t.wallet, ts: Date.now() }).catch((e) => console.error("[agent]", e));
 };
+watcher.onTrade = onTraderTrade;
+stream.onTrade = onTraderTrade;
 
 function rerank() {
   const top = rankTraders(stats.stats(), cfg.topN);
@@ -130,11 +138,10 @@ async function main() {
         else if (p.traderSeenHolding) await copy.traderExited(p.mint, Date.now());
       } catch (e) { console.error("[exit-check]", (e as Error).message); }
     }
-  }, 20_000);
+  }, 60_000); // fallback only: the trader's sells normally arrive through the stream
 
   // Agent scanners: new pump.fun tokens with early momentum, and trending (boosted) tokens.
   if (env.AGENT_SCAN !== "0") {
-    scanner.start();
     setInterval(async () => {
       const due = scanner.due();
       if (!due.length || engine.blocked()) return;
@@ -150,9 +157,10 @@ async function main() {
     }, 60_000);
   }
 
-  // stop-loss / take-profit loop
+  // stop-loss / take-profit loop (our positions every 5s; the traders' own open trades, display only, every 30s)
+  let tick = 0;
   setInterval(async () => {
-    const lots = stats.openLots().slice(0, 30).map((l) => l.mint);
+    const lots = tick++ % 6 === 0 ? stats.openLots().slice(0, 30).map((l) => l.mint) : [];
     const mints = [...new Set([...engine.openPositions.map((p) => p.mint), ...copy.openPositions.map((p) => p.mint), ...lots])];
     if (!mints.length) return;
     try {
@@ -164,7 +172,7 @@ async function main() {
   }, 5000);
 
   startApi(Number(env.PORT ?? 8787), env.API_TOKEN ?? "", {
-    "GET /api/state": () => ({ ...engine.state, copy: copy.state, ranking, lastSeen, watching: watchingLive, scanner: { connected: scanner.connected, seen: scanner.seenCount } }),
+    "GET /api/state": () => ({ ...engine.state, copy: copy.state, ranking, lastSeen, watching: stream.connected, scanner: { connected: stream.connected, seen: scanner.seenCount } }),
     "GET /api/names": () => names,
     "GET /api/checks": () => ({ aiAvailable: ai.enabled, model: ai.label, aiError: ai.lastError, checks: engine.checks.slice(0, 50) }),
     "GET /api/activity": () => activity.summary(candidates),
@@ -258,17 +266,22 @@ async function main() {
     },
   }, env.STATIC_DIR ?? "./public");
 
+  stream.setWallets(candidates);
+  stream.start();
+
   // History and live watching start after the app is up: with many wallets the backfill takes minutes.
   (async () => {
+    // Backfill costs thousands of RPC calls: only for wallets we have no saved history for (or after a long outage).
+    const stale = Date.now() - statsSavedAt > 6 * 3600_000;
+    const known = new Set(stats.closedTrades.keys());
     if (env.SKIP_BACKFILL !== "1") {
-      for (const w of candidates) {
+      for (const w of candidates.filter((c) => stale || !known.has(c))) {
         try { for (const { t, sig } of await watcher.backfill(w, Number(env.BACKFILL_TXS ?? 200))) { stats.record(t, sig); activity.record(t.wallet, t.ts, sig); } }
         catch (e) { console.error("[backfill]", w, (e as Error).message); }
       }
     }
     rerank();
-    await watcher.setWallets(candidates); // watch every candidate so ranking stays fresh
-    watchingLive = true;
+    if (env.WATCH_VIA === "rpc") await watcher.setWallets(candidates);
   })().catch((e) => console.error("[boot]", e));
 }
 

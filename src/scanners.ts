@@ -1,5 +1,6 @@
 // Where the independent agent gets token ideas from.
 import type { Candidate } from "./agent.ts";
+import type { TraderTrade } from "./types.ts";
 
 const LAUNCH_PRICE = 30 / 1_073_000_000; // SOL per token on a fresh pump.fun curve (30 SOL / 1.073B tokens virtual)
 
@@ -11,9 +12,6 @@ export class NewTokenScanner {
   private tokens = new Map<string, { ts: number; launch: number; symbol?: string; done: boolean }>();
   minAgeMs = 2 * 60_000;
   maxAgeMs = 15 * 60_000;
-  private ws?: WebSocket;
-  onCandidate?: (c: Candidate) => void;
-  connected = false;
   seenCount = 0;
 
   /** One message from the stream (a "create" event). */
@@ -53,13 +51,64 @@ export class NewTokenScanner {
     return hits.sort((a, b) => b.up - a.up).map((h) => h.c);
   }
 
+}
+
+/** A trade by a watched wallet, from PumpPortal's account-trade stream. */
+export function accountTrade(msg: any, wallets: Set<string>, now = Date.now()): TraderTrade | null {
+  const w = msg?.traderPublicKey, side = msg?.txType;
+  if (!wallets.has(w) || (side !== "buy" && side !== "sell") || !msg.mint) return null;
+  const tok = Number(msg.tokenAmount), sol = Number(msg.solAmount);
+  if (!(tok > 0) || !(sol > 0)) return null;
+  const t: TraderTrade = { wallet: w, mint: msg.mint, side, priceSol: sol / tok, ts: now };
+  if (side === "sell") {
+    const left = Number(msg.newTokenBalance);
+    t.fraction = left > 0 ? Math.min(1, tok / (tok + left)) : 1;
+  }
+  return t;
+}
+
+/**
+ * ONE websocket to PumpPortal's free data API for everything: new tokens (agent) and the listed
+ * traders' trades (copying). PumpPortal asks for a single connection; reconnects back off up to 1 minute.
+ */
+export class PumpPortalStream {
+  connected = false;
+  private wallets = new Set<string>();
+  private ws?: WebSocket;
+  private retryMs = 2000;
+  private scanner?: NewTokenScanner;
+  onTrade?: (t: TraderTrade, sig: string) => void;
+  constructor(scanner?: NewTokenScanner) { this.scanner = scanner; }
+
+  setWallets(w: string[]) {
+    const add = w.filter((x) => !this.wallets.has(x));
+    this.wallets = new Set(w);
+    if (add.length && this.connected) this.ws!.send(JSON.stringify({ method: "subscribeAccountTrade", keys: add }));
+  }
+
+  handle(msg: any) {
+    if (msg?.txType === "create") { this.scanner?.feed(msg); return; }
+    const t = accountTrade(msg, this.wallets);
+    if (t) this.onTrade?.(t, String(msg.signature ?? ""));
+  }
+
   start(url = "wss://pumpportal.fun/api/data") {
-    if (typeof WebSocket === "undefined") { console.error("[scan] no WebSocket in this Node version"); return; }
+    if (typeof WebSocket === "undefined") { console.error("[stream] no WebSocket in this Node version"); return; }
     const ws = new WebSocket(url);
     this.ws = ws;
-    ws.onopen = () => { this.connected = true; ws.send(JSON.stringify({ method: "subscribeNewToken" })); console.log("[scan] new-token stream connected"); };
-    ws.onmessage = (ev) => { try { this.feed(JSON.parse(String(ev.data))); } catch { /* ignore */ } };
-    ws.onclose = () => { this.connected = false; setTimeout(() => this.start(url), 5000); };
+    ws.onopen = () => {
+      this.connected = true; this.retryMs = 2000;
+      if (this.scanner) ws.send(JSON.stringify({ method: "subscribeNewToken" }));
+      if (this.wallets.size) ws.send(JSON.stringify({ method: "subscribeAccountTrade", keys: [...this.wallets] }));
+      console.log(`[stream] connected: new tokens + ${this.wallets.size} traders`);
+    };
+    ws.onmessage = (ev) => { try { this.handle(JSON.parse(String(ev.data))); } catch { /* ignore */ } };
+    ws.onclose = () => {
+      const was = this.connected; this.connected = false;
+      if (was) console.error("[stream] disconnected, reconnecting");
+      setTimeout(() => this.start(url), this.retryMs);
+      this.retryMs = Math.min(this.retryMs * 2, 60_000);
+    };
     ws.onerror = () => { try { ws.close(); } catch { /* ignore */ } };
   }
 }

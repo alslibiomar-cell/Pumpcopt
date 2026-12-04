@@ -118,7 +118,7 @@ test("the two engines never hold the same token; failed sells are retried", asyn
   await e2.onTraderTrade({ wallet: "W", mint: "z", side: "buy", priceSol: 1, ts: T });
   await e2.onTraderTrade({ wallet: "W", mint: "z", side: "sell", priceSol: 1.2, ts: T + 1 });
   assert.equal(e2.openPositions.length, 1); assert.equal(e2.openPositions[0].exitPending, "trader_sold");
-  await e2.retryExits(T + 2, { z: 1.2 });
+  await e2.retryExits(T + 30_000, { z: 1.2 });
   assert.equal(e2.openPositions.length, 0); assert.equal(e2.history[0].reason, "trader_sold");
 });
 
@@ -145,4 +145,21 @@ test("7-day per trader: won, lost; a switched-off trader is not copied", async (
   assert.deepEqual(e.openPositions.map((p) => p.mint), ["z"]);
   const r = new CopyEngine(c, new SimExecutor(c), new FixedPrice(100)); r.restore(JSON.parse(JSON.stringify(e.toJSON())));
   assert.ok(r.muted.has("A"));
+});
+
+import { accountTrade, PumpPortalStream } from "../src/scanners.ts";
+
+test("PumpPortal stream: traders' buys/sells and new tokens from one connection", () => {
+  const ws = new Set(["W"]);
+  assert.equal(accountTrade({ traderPublicKey: "X", txType: "buy", mint: "m", tokenAmount: 1, solAmount: 1 }, ws), null);
+  const b = accountTrade({ traderPublicKey: "W", txType: "buy", mint: "m", tokenAmount: 1_000_000, solAmount: 0.5 }, ws, T)!;
+  assert.deepEqual(b, { wallet: "W", mint: "m", side: "buy", priceSol: 0.5 / 1_000_000, ts: T });
+  const s = accountTrade({ traderPublicKey: "W", txType: "sell", mint: "m", tokenAmount: 250, solAmount: 1, newTokenBalance: 750 }, ws, T)!;
+  assert.equal(s.fraction, 0.25);
+  const sc = new NewTokenScanner(); const st = new PumpPortalStream(sc);
+  const got: string[] = []; st.onTrade = (t, sig) => got.push(t.side + ":" + sig);
+  st.setWallets(["W"]);
+  st.handle({ txType: "create", mint: "new1", vSolInBondingCurve: 30, vTokensInBondingCurve: 1e9 });
+  st.handle({ signature: "s1", traderPublicKey: "W", txType: "sell", mint: "m", tokenAmount: 5, solAmount: 1, newTokenBalance: 0 });
+  assert.equal(sc.seenCount, 1); assert.deepEqual(got, ["sell:s1"]);
 });

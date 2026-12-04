@@ -134,7 +134,7 @@ export class AgentEngine {
   /** Retry sells that failed (network, RPC, slippage). */
   async retryExits(ts: number, prices: Record<string, number>) {
     for (const p of this.openPositions)
-      if (p.exitPending) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, p.exitPending as ClosedTrade["reason"], ts);
+      if (p.exitPending && ts - (p.exitTriedAt ?? 0) >= 20_000) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, p.exitPending as ClosedTrade["reason"], ts);
   }
 
   async closeAll(ts: number, prices: Record<string, number>) {
@@ -147,7 +147,7 @@ export class AgentEngine {
     this.closing.add(p.mint);
     let fill;
     try { fill = await this.exec.sell(p.mint, p.tokens, ref); }
-    catch { this.closing.delete(p.mint); p.exitPending = reason; return; } // retried by retryExits
+    catch { this.closing.delete(p.mint); p.exitPending = reason; p.exitTriedAt = ts; return; } // retried by retryExits
     this.closing.delete(p.mint);
     this.positions.delete(p.mint);
     const solEur = await this.prices.solEur().catch(() => p.solEurAtEntry ?? p.costEur / p.costSol);

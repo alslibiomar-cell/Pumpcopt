@@ -253,7 +253,7 @@ export class CopyEngine {
   /** Retry sells that failed (network, RPC, slippage). */
   async retryExits(ts: number, prices: Record<string, number>) {
     for (const p of this.openPositions)
-      if (p.exitPending) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, p.exitPending as ClosedTrade["reason"], ts);
+      if (p.exitPending && ts - (p.exitTriedAt ?? 0) >= 20_000) await this.close(p, prices[p.mint] ?? p.lastPriceSol ?? p.entryPriceSol, p.exitPending as ClosedTrade["reason"], ts);
   }
 
   markTraderHolding(mint: string) { const p = this.positions.get(mint); if (p) p.traderSeenHolding = true; }
@@ -269,7 +269,7 @@ export class CopyEngine {
     try { fill = await this.exec.sell(p.mint, p.tokens, refPriceSol); }
     catch (err) {
       this.closing.delete(p.mint);
-      p.exitPending = reason;
+      p.exitPending = reason; p.exitTriedAt = ts;
       this.emit({ type: "skipped", reason: `sell failed, will retry: ${(err as Error).message}`, trade: { wallet: p.trader, mint: p.mint, side: "sell", priceSol: refPriceSol, ts } });
       return;
     }

@@ -58,6 +58,11 @@ export class StatsTracker {
     return out;
   }
 
+  toJSON() { return { lots: [...this.lots], closed: [...this.closed], seen: [...this.seen].slice(-20_000) }; }
+  restore(j: ReturnType<StatsTracker["toJSON"]>) {
+    this.lots = new Map(j.lots); this.closed = new Map(j.closed); this.seen = new Set(j.seen);
+  }
+
   /** Closed round trips per wallet (pnlSol per 1 SOL entry), for the compare page. */
   get closedTrades(): ReadonlyMap<string, Closed[]> { return this.closed; }
 

@@ -56,6 +56,7 @@ export interface Position {
   openedAt: number;
   source?: "new" | "trending" | "smart"; // independent agent: where the idea came from
   exitPending?: string;     // a sell failed: retried until it goes through (reason)
+  exitTriedAt?: number;     // last failed sell attempt (retries are spaced out)
   traderPriceSol?: number;  // what the copied trader paid, to compare with our fill
   solEurAtEntry?: number;
   solUsdAtEntry?: number;
